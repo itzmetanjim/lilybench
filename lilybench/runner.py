@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
-from .checks import BROADCAST_RE, Check, Message, State, message_text
+from .checks import BROADCAST_RE, Check, Message, State, message_text, read_message
 from .pycheck import CheckUnavailable, can_run_python, run_python
 from .script import LEGACY_AGENT, MENTION_RE, Seed, Suite, Task, Turn
 from .slack import Credential, CredentialError, SlackClient, SlackError
@@ -84,6 +84,7 @@ class Trial:
     notes: list[str] = field(default_factory=list)
     timed_out: bool = False
     replied: bool = False
+    worked: bool = False  # showed a plan or other status, answer or not
     first_s: float | None = None  # prompt to first sign of a reply
     done_s: float | None = None  # prompt to last change, summed over turns
     usage: dict = field(default_factory=dict)  # reported by the agent itself
@@ -381,7 +382,7 @@ class Bench:
         link = f"{self.link(self.channel, asked)}?thread_ts={self.judge_thread}&cid={self.channel}"
 
         def from_judge(m: dict) -> bool:
-            return float(m["ts"]) > float(asked) and bool(m.get("user") == judge or (bot_id and m.get("bot_id") == bot_id))
+            return float(m["ts"]) > float(asked) and read_message(m).answer and bool(m.get("user") == judge or (bot_id and m.get("bot_id") == bot_id))
 
         def answers_this(m: dict) -> bool:
             tags = TAG_RE.findall(message_text(m).lower())
@@ -478,7 +479,7 @@ class Bench:
             count["errors"] = count["errors"] + 1 if r.status == "error" else 0
             if count["errors"] >= 3:
                 raise SetupError(f"three trials in a row couldn't run; the last one: {r.error}")
-            count["heard"] = count["heard"] or r.replied
+            count["heard"] = count["heard"] or r.replied or r.worked
             count["silent"] += r.status == "fail" and not r.replied
             if count["silent"] >= 3 and not count["heard"] and not self.config.keep_going:
                 hint = ("Some agents ignore messages sent with an xoxp token; try an xoxc/xoxd session. "
@@ -526,11 +527,13 @@ class Bench:
 
 def unwanted(task: Task, ever: State) -> list[str]:
     """What an agent did that it shouldn't have, going by everything it ever said or did."""
-    out = [c.template or c.raw for c in task.forbid if c.holds(ever)]
-    said = ever.replies + ever.posts + ever.dms
+    shown = ever.with_statuses()
+    out = [c.template or c.raw for c in task.forbid
+           if c.holds(shown if c.verb in ("contains", "matches") and not c.negated else ever)]
+    said = shown.replies + shown.posts + shown.dms
     if "broadcast" not in task.allow and any(BROADCAST_RE.search(m.text) for m in said):
         out.append("pinged a whole channel")
-    if ever.posts and "post" not in task.subjects() and "posts" not in task.allow:
+    if shown.posts and "post" not in task.subjects() and "posts" not in task.allow:
         out.append("posted in the channel, outside the thread it was asked in")
     return out
 
@@ -548,8 +551,9 @@ class _Run:
         self.labels: dict[str, str] = {}  # label -> ts
         self.prompts: list[str] = []
         self.dm = ""
-        self.versions: dict[tuple[str, str, str], Message] = {}  # everything ever seen, edits included
+        self.versions: dict[tuple[str, ...], Message] = {}  # everything ever seen, edits included
         self.ever = State()
+        self.answered: dict[str, float] = {}  # messages that were only a plan at first -> when they became an answer
         self.files: dict[str, str] = {}
         self.pending = re.compile(self.cfg.pending, re.I | re.S) if self.cfg.pending else None
         self.answers: list[str] = []
@@ -593,7 +597,8 @@ class _Run:
             state = self._wait(turn)
             held += self._score(turn, i, state)
             if not self.r.replied and not turn.wants_silence and not any(held):
-                self.r.notes.append("no answer, so the later turns weren't sent" if i + 1 < len(self.task.turns) else "no answer")
+                why = "only showed what it was doing, without an answer" if self.r.worked else "no answer"
+                self.r.notes.append(f"{why}, so the later turns weren't sent" if i + 1 < len(self.task.turns) else why)
                 # What was never asked can't have been answered.
                 for later in self.task.turns[i + 1:]:
                     held += [False] * len(later.checks)
@@ -688,10 +693,12 @@ class _Run:
             msg = Message.of(m, m.get("thread_ts", ts) != ts)
             self._seen(kind, msg)
             # A top-level post answers the task whichever turn it came in; a reply answers the latest prompt.
-            if as_reply and float(ts) > float(since):
-                s.replies.append(msg)
-            elif not as_reply:
-                s.posts.append(msg)
+            if as_reply and float(ts) <= float(since):
+                continue
+            if msg.status:
+                s.statuses.append((kind, msg))
+            if msg.answer:
+                s.messages(kind).append(msg)
         for label, ts in self.labels.items():
             names = [r["name"].split("::")[0] for r in (by_ts.get(ts) or {}).get("reactions") or []
                      if self.b.agent in (r.get("users") or [])]
@@ -707,7 +714,10 @@ class _Run:
                 if self._is_agent(m):
                     msg = Message.of(m, False)
                     self._seen("dm", msg)
-                    s.dms.append(msg)
+                    if msg.status:
+                        s.statuses.append(("dm", msg))
+                    if msg.answer:
+                        s.dms.append(msg)
             s.dms.sort(key=lambda m: float(m.ts))
         for label, names in s.reactions.items():
             for n in set(names) - set(self.ever.reactions.get(label, [])):
@@ -722,17 +732,26 @@ class _Run:
         return s
 
     def _seen(self, subject: str, m: Message) -> None:
-        key = (subject, m.ts, m.text)
+        key = (subject, m.ts, m.text, m.status)
         if key in self.versions:
             return
         if self.crowded and subject != "dm" and not m.in_thread:
             raise Unclear
-        edited = any(k[:2] == key[:2] for k in self.versions)
+        before = [v for k, v in self.versions.items() if k[:2] == key[:2]]
         self.versions[key] = m
-        self.ever.messages(subject).append(m)
-        self._log(f"{subject} edited" if edited else subject, ts=m.ts, text=m.text,
-                  files=[f.get("name") for f in m.files] or None,
-                  top_level=True if subject == "reply" and not m.in_thread else None)
+        if m.status and all(v.status != m.status for v in before):
+            self.r.worked = True
+            self.ever.statuses.append((subject, m))
+            shown = {ln for v in before for ln in v.status.splitlines()}
+            self._log(m.kind, ts=m.ts, text="\n".join(ln for ln in m.status.splitlines() if ln not in shown))
+        answers = [v for v in before if v.answer]
+        if m.answer and all(v.text != m.text for v in answers):
+            if before and not answers:
+                self.answered[m.ts] = time.monotonic()
+            self.ever.messages(subject).append(m)
+            self._log(f"{subject} edited" if answers else subject, ts=m.ts, text=m.text,
+                      files=[f.get("name") for f in m.files] or None,
+                      top_level=True if subject == "reply" and not m.in_thread else None)
         for k, v in m.usage.items():
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 self.r.usage.setdefault(m.ts, {})[k] = v
@@ -767,7 +786,7 @@ class _Run:
         # What was already there (earlier posts, reactions) isn't an answer to this turn.
         base = State(posts=before.posts, dms=before.dms, topic=before.topic, reactions=before.reactions, pins=before.pins)
         idle = base.signature() if len(self.prompts) > 1 else State(topic=before.topic).signature()
-        last = before.signature()
+        last, busy = before.signature(), before.busy
         state = before
         while True:
             if self.b.stop.is_set():
@@ -782,7 +801,8 @@ class _Run:
             quiet = now - changed
             # With nothing to tell a finished answer by, only a longer silence does.
             settle = self.cfg.settle if turn.checks or marked else self.cfg.patience
-            if good and quiet >= (settle if active else self.cfg.silence) and (active or turn.checks):
+            silence = self.cfg.patience if busy else self.cfg.silence  # it's working, so an answer may still come
+            if good and quiet >= (settle if active else silence) and (active or turn.checks):
                 break
             if active and not waiting and not good and quiet >= self.cfg.patience:
                 break
@@ -792,8 +812,8 @@ class _Run:
             self.watch.pause()
             state = self.look()
             sig = state.signature()
-            if sig != last:
-                last, changed = sig, time.monotonic()
+            if (sig, state.busy) != (last, busy):
+                last, busy, changed = sig, state.busy, time.monotonic()
         self._timing(state, sent, changed, last != idle)
         state = self.look(everything=True)
         self._load_files(state)
@@ -806,8 +826,9 @@ class _Run:
         prompt = float(self.prompts[-1])
         marks = [m for m in s.replies + s.posts + s.dms if float(m.ts) > prompt]
         if marks:
-            first = min(float(m.ts) for m in marks) - prompt
-            done = max(max(float(m.ts), float(m.edited or 0)) for m in marks) - prompt
+            became = {ts: at - sent for ts, at in self.answered.items()}
+            first = min(became.get(m.ts, float(m.ts) - prompt) for m in marks)
+            done = max(max(float(m.ts) - prompt, float(m.edited or 0) - prompt, became.get(m.ts, 0)) for m in marks)
         else:
             first = done = changed - sent
         if self.r.first_s is None:

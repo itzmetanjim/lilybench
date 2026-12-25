@@ -125,7 +125,7 @@ A trial that Slack trouble got in the way of is counted apart from failures.
 
 Two tasks need a channel of their own and are skipped unless you add `own-channels`, which makes private channels and archives them afterwards. If the agent has no tool for something, `skip=pins,dm` leaves those tasks out.
 
-An answer counts once it has been right and unchanged for 8 seconds. A wrong one is final after 45 quiet seconds, or after 3 minutes in all. If your agent posts a placeholder first, add `pending=^thinking`; if it goes quiet for long while working, raise `patience=`. A run ends early if the agent doesn't react to any of its first three tasks (`keep-going` turns that off).
+An answer counts once it has been right and unchanged for 8 seconds. A wrong one is final after 45 quiet seconds, or after 3 minutes in all. Plan blocks and task cards don't count as an answer, and neither does a message with only a context block, but they show lilybench that the agent is working. If your agent posts another kind of placeholder first, add `pending=^thinking`; if it goes quiet for long while working, raise `patience=`. A run ends early if the agent doesn't react to any of its first three tasks (`keep-going` turns that off).
 
 ### Several tasks at a time
 

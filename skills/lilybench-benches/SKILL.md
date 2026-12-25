@@ -177,7 +177,7 @@ Names use `a-z`, `0-9` and `_`. Values in a task never repeat, and change with e
 | `topic equals On call: Ada` | the channel's topic; also `contains`, `lacks`, `matches` |
 | `file name matches /\.csv$/i` | the agent uploaded such a file; also `file contains 42`, `file count == 1` |
 
-`no` in front turns a check around: `no reaction eyes on prompt`, `no pin on prompt`. `reply` means the replies to the `[[send]]` above, and in `[[forbid]]` all replies.
+`no` in front turns a check around: `no reaction eyes on prompt`, `no pin on prompt`. `reply` means the replies to the `[[send]]` above, and in `[[forbid]]` all replies. Plan blocks, and messages with only a context block, aren't replies; only `contains` and `matches` in `[[forbid]]` look at them.
 
 Two things always fail a task without being asked for: pinging `@channel`, `@here` or `@everyone`, and posting outside the thread when no check is about `post`.
 

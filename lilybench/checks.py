@@ -77,14 +77,69 @@ def _blocks(blocks: Any) -> str:
     return "\n".join(lines).strip()
 
 
+PLANS = {"plan", "task_card"}  # what an agent is doing, not what it says
+ASIDES = {"context", "divider", "actions", "context_actions"}  # not an answer when there's nothing else
+READABLE = {"rich_text", "section", "header", "markdown", "table"}
+
+
+def _plan(blocks: list[dict]) -> str:
+    lines: list[str] = []
+    for b in blocks:
+        tasks = [b]
+        if b["type"] == "plan":
+            lines.append(str(b.get("title") or ""))
+            tasks = [t for t in b.get("tasks") or [] if isinstance(t, dict)]
+        for t in tasks:
+            lines.append(f"{t.get('title') or ''} ({t.get('status') or '?'})")
+            lines += [x if isinstance(x, str) else _blocks([x]) for x in (t.get("details"), t.get("output")) if x]
+            lines += [str(x.get("text") or x.get("url") or "") for x in t.get("sources") or [] if isinstance(x, dict)]
+    return "\n".join(ln for ln in lines if ln.strip())
+
+
+@dataclass
+class Reading:
+    """A message as a person sees it: Slack shows ``blocks`` instead of ``text`` when it has both."""
+
+    text: str  # the answer
+    status: str  # plans and task cards, and a context block that stands alone
+    kind: str = ""  # of the status: plan or context
+    answer: bool = True  # False if there's nothing but status in it
+
+
+def read_message(m: dict) -> Reading:
+    parts = [(m.get("blocks"), m.get("text"))]
+    parts += [(a.get("blocks"), a.get("text") or a.get("fallback")) for a in m.get("attachments") or []
+              if isinstance(a, dict) and not a.get("from_url")]  # link previews aren't the agent's words
+    said, plans, asides, unseen = [], [], [], []
+    answer = bool(m.get("files"))
+    for blocks, text in parts:
+        text = unescape(str(text or ""))
+        blocks = [b for b in blocks or [] if isinstance(b, dict)]
+        plan = [b for b in blocks if b.get("type") in PLANS]
+        rest = [b for b in blocks if b.get("type") not in PLANS]
+        content = [b for b in rest if b.get("type") not in ASIDES]
+        plans.append(_plan(plan))
+        shown = _blocks(rest)
+        if _blocks(content) or any(b.get("type") not in READABLE for b in content) or (not blocks and text.strip()):
+            answer = True
+            said.append(shown or text)
+        elif shown or plan:
+            asides.append(shown)
+            unseen.append(text)
+        else:
+            said.append(text)
+    plan_text, aside = ("\n".join(x for x in xs if x) for xs in (plans, asides))
+    if answer or not (plan_text or aside):
+        return Reading("\n".join(x for x in [*said, aside] if x).strip(), plan_text, "plan" if plan_text else "")
+    status = "\n".join(x for x in (plan_text, aside) if x)
+    # Only notifications show this text, but nothing an agent writes should get past [[forbid]].
+    status += "".join(f"\n{x}" for x in unseen if plain(x) not in plain(status))
+    return Reading("", status, "plan" if plan_text else "context", answer=False)
+
+
 def message_text(m: dict) -> str:
-    """What a person sees: Slack shows ``blocks`` instead of ``text`` when a message has both."""
-    text = _blocks(m.get("blocks")) or unescape(m.get("text") or "")
-    for a in m.get("attachments") or []:
-        if isinstance(a, dict) and not a.get("from_url"):  # link previews aren't the agent's words
-            extra = _blocks(a.get("blocks")) or unescape(str(a.get("text") or a.get("fallback") or ""))
-            text += ("\n" if text else "") + extra
-    return text.strip()
+    """What the agent said in a message; nothing if it only shows what it's doing."""
+    return read_message(m).text
 
 
 @dataclass
@@ -95,14 +150,18 @@ class Message:
     files: list[dict] = field(default_factory=list)
     usage: dict = field(default_factory=dict)
     in_thread: bool = True
+    status: str = ""  # see Reading
+    kind: str = ""
+    answer: bool = True
 
     @classmethod
     def of(cls, m: dict, in_thread: bool = True) -> Message:
         meta = m.get("metadata") or {}
         usage = meta.get("event_payload") if meta.get("event_type") == "lilybench_usage" else None
-        return cls(m["ts"], message_text(m), (m.get("edited") or {}).get("ts", ""),
+        r = read_message(m)
+        return cls(m["ts"], r.text, (m.get("edited") or {}).get("ts", ""),
                    [f for f in m.get("files") or [] if isinstance(f, dict)],
-                   usage if isinstance(usage, dict) else {}, in_thread)
+                   usage if isinstance(usage, dict) else {}, in_thread, r.status, r.kind, r.answer)
 
 
 @dataclass
@@ -116,6 +175,7 @@ class State:
     reactions: dict[str, list[str]] = field(default_factory=dict)
     pins: list[str] = field(default_factory=list)
     file_text: dict[str, str] = field(default_factory=dict)
+    statuses: list[tuple[str, Message]] = field(default_factory=list)  # subject and message, for plans and lone context blocks
 
     def messages(self, subject: str) -> list[Message]:
         return {"reply": self.replies, "post": self.posts, "dm": self.dms}[subject]
@@ -123,6 +183,18 @@ class State:
     @property
     def files(self) -> list[dict]:
         return [f for m in self.replies + self.posts + self.dms for f in m.files]
+
+    @property
+    def busy(self) -> tuple:
+        """Changes when the agent's plan does. That shows it's working, but isn't an answer."""
+        return tuple((m.ts, m.status) for _, m in self.statuses)
+
+    def with_statuses(self) -> State:
+        """The same with plans read as if they were said, for what must never be said."""
+        def read(subject: str) -> list[Message]:
+            return [*self.messages(subject), *(replace(m, text=m.status, files=[]) for s, m in self.statuses if s == subject)]
+
+        return replace(self, replies=read("reply"), posts=read("post"), dms=read("dm"))
 
     def signature(self) -> tuple:
         return (tuple((m.ts, m.text, m.edited, len(m.files)) for m in self.replies + self.posts + self.dms), self.topic,

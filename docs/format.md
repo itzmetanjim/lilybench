@@ -71,6 +71,13 @@ One check per line. `[[expect]]` belongs to the `[[send]]` before it, and all it
 
 `reply` covers this turn's messages in the thread. `post` (a new message in the channel) and `dm` (from the agent to you) take the same checks. `no` in front turns a check around: `no reaction eyes on prompt`.
 
+What an agent only shows while it works isn't an answer:
+
+- **Plans:** Slack's `plan` and `task_card` blocks never count as text. If the same message also has an answer, only the answer is read.
+- **Context blocks:** a message with nothing but `context` blocks (or those and a plan) isn't a reply. Next to anything else, such as text, an image or a file, a context block counts like the rest. Dividers and buttons don't count as something else.
+
+Such messages don't end the wait for an answer or change its length, `reply count`, `$ANSWERS` or `[[echo]]`. When one changes, lilybench knows the agent is still working and keeps waiting, up to `timeout=`. This goes for AI judges and v1 scripts too. `contains` and `matches` lines in `[[forbid]]`, the `@channel` rule and the one about posts outside the thread do look at them, and transcripts show them as `plan` or `context`.
+
 ### `[[check]]`
 
 Python, for what those can't say. It fails when it raises, so use `assert`. `__` is a list with the replies' text; `state` is a dict with `replies`, `posts`, `dms`, `topic`, `reactions`, `pins`, `files` and `values`. What it prints is posted in the thread lilybench was mentioned in, along with the error if it fails. It runs in an E2B sandbox. `#` lines are dropped here too.
