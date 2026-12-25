@@ -7,7 +7,7 @@ from lilybench.slack import Credential
 SESSION = Credential.session(fake.XOXC, fake.XOXD)
 USER = Credential("user", fake.XOXP)
 BOT = Credential("bot", fake.XOXB)
-FAST = Config(settle=0.08, patience=0.2, silence=0.25, timeout=0.6, poll=0.02, pause=0)
+FAST = Config(settle=0.08, patience=0.2, silence=0.25, timeout=0.6, poll=0.02, pause=0, judge_timeout=0.5)
 
 
 @pytest.fixture(autouse=True)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -18,7 +19,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from lilybench.script import Action, Task
 
-USER, BOT_USER, AGENT = "U0PERSON01", "U0BENCHBOT", "U0AGENT001"
+USER, BOT_USER, AGENT, JUDGE = "U0PERSON01", "U0BENCHBOT", "U0AGENT001", "U0JUDGE001"
 BOT_BOT, AGENT_BOT, APP_BOT = "B0BENCHBOT", "B0AGENT001", "B0BENCHAPP"
 CHANNEL, OTHER_CHANNEL, DM = "C0LILYTEST", "C0GENERAL0", "D0AGENTDM1"
 XOXC, XOXD, XOXP, XOXB, XAPP = "xoxc-fake-session-token", "xoxd-fake/cookie+value=", "xoxp-fake-user-token", "xoxb-fake-bot-token", "xapp-fake-app-token"
@@ -28,7 +29,7 @@ class FakeSlack:
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self.messages: dict[str, list[dict]] = {CHANNEL: [], OTHER_CHANNEL: [], DM: []}
-        self.members = {CHANNEL: [USER, BOT_USER, AGENT], OTHER_CHANNEL: [USER], DM: [USER, AGENT]}
+        self.members = {CHANNEL: [USER, BOT_USER, AGENT, JUDGE], OTHER_CHANNEL: [USER], DM: [USER, AGENT]}
         self.topics: dict[str, str] = {}
         self.archived: set[str] = set()
         self.pins: dict[str, list[str]] = {}
@@ -36,7 +37,7 @@ class FakeSlack:
         self.calls: list[tuple[str, str, dict]] = []  # (kind of token, method, params without the token)
         self.fail: dict[str, list[str]] = {}  # method -> errors to answer with, one per call
         self.client_msg_id = "keep"  # keep | drop | rewrite | refuse
-        self.on_message: Callable[[str, dict], None] | None = None
+        self.listeners: dict[str, Callable[[str, dict], None]] = {}
         self._last_ts = 0.0
         self.socket: StreamRequestHandler | None = None  # the app's Socket Mode connection
         self.connected = threading.Event()
@@ -114,8 +115,8 @@ class FakeSlack:
             m = {"type": "message", "ts": self.ts(), **message}
             self.messages[channel].append(m)
         self.push(channel, m)
-        if self.on_message:
-            self.on_message(channel, m)
+        for listener in list(self.listeners.values()):
+            listener(channel, m)
         return m
 
     def edit(self, channel: str, m: dict, text: str) -> None:
@@ -185,7 +186,7 @@ class FakeSlack:
         return {"user_id": uid, "user": name, "team_id": "T0FAKE", "team": "Fake Slack", "url": "https://fake.slack.com/"}
 
     def m_users_info(self, who: str, p: dict) -> dict:
-        people = {USER: ("person", ""), BOT_USER: ("lilybench", BOT_BOT), AGENT: ("agent", AGENT_BOT)}
+        people = {USER: ("person", ""), BOT_USER: ("lilybench", BOT_BOT), AGENT: ("agent", AGENT_BOT), JUDGE: ("judgebot", "B0JUDGE001")}
         if p.get("user") not in people:
             return {"error": "user_not_found"}
         name, bot = people[p["user"]]
@@ -300,7 +301,7 @@ class ScriptedAgent:
         self.task = Task("-")
         self.choose: Callable[[Task, int], list[Action]] | None = None
         self.respond: Callable[[ScriptedAgent, str, dict], None] | None = None
-        slack.on_message = self._message
+        slack.listeners["agent"] = self._message
 
     def on_turn(self, task: Task, turn: int) -> None:
         self.task = task
@@ -359,3 +360,27 @@ class ScriptedAgent:
         elif a.kind == "file":
             name, _, data = text.partition("\n")
             self.say(channel, "", thread, files=[self.slack.upload(name.strip(), data.encode())])
+
+
+class Judge:
+    """Answers [[ai_judge]] messages as whichever agent they mention, after reading the linked thread."""
+
+    def __init__(self, slack: FakeSlack, decide: Callable[[list[str], str], str]) -> None:
+        self.slack, self.decide = slack, decide
+        slack.listeners["judge"] = self._message
+
+    def _message(self, channel: str, m: dict) -> None:
+        link = re.search(r"/archives/(\w+)/p(\d+)(\d{6})", m["text"])
+        who = re.search(r"<@(\w+)>", m["text"])
+        if m.get("user") == USER and link and who:
+            threading.Thread(target=self._answer, args=(channel, m, who.group(1), link), daemon=True).start()
+
+    def _answer(self, channel: str, m: dict, who: str, link: re.Match[str]) -> None:
+        time.sleep(0.02)
+        root = f"{link.group(2)}.{link.group(3)}"
+        with self.slack.lock:
+            said = [x["text"] for x in self.slack.messages[link.group(1)] if x.get("thread_ts") == root and x["user"] == AGENT]
+        bot = AGENT_BOT if who == AGENT else "B0JUDGE001"
+        text = self.decide(said, m["text"])  # outside the lock, so it may take its time
+        self.slack.add(channel, {"user": who, "bot_id": bot, "text": text,
+                                 "thread_ts": m.get("thread_ts", m["ts"])})

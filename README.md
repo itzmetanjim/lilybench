@@ -124,12 +124,19 @@ Ada: standup moves to {{time}} tomorrow
 reply equals {{time}}
 ```
 
+An agent can be the judge too, the benchmarked one or another. Its verdict counts like any other check, and results show which verdicts were an AI's:
+
+```
+[[ai_judge]]
+@lilybench is the tone of the answers in $THREAD_LINK friendly?
+```
+
 [docs/format.md](docs/format.md) has the whole format. `[[lilybench v1]]` scripts still work as before.
 
 ## Limits
 
 - Only the channel and the agent's DM with you are watched. What an agent does elsewhere isn't seen.
-- Checks are exact by design, so a task has to say what form the answer takes.
+- Checks other than `[[ai_judge]]` are exact by design, so a task has to say what form the answer takes.
 - One scored run per channel at a time.
 - 25 tasks is a small sample. Look at the interval before believing a difference.
 - Results are kept in `runs/` next to `app.py`, with full transcripts. The bot only shows a run in the channel it ran in.
@@ -138,6 +145,7 @@ reply equals {{time}}
 
 - that session messages have no `bot_id`/`app_id`, and that Slack keeps this form of `client_msg_id` (its own client sends a plain UUID). `@lilybench doctor` answers both
 - session tokens on Enterprise Grid, where Slack refuses some methods. Lookups are optional, but `own-channels` may fail with only a session
+- `[[ai_judge]]`: whether an agent can open `$THREAD_LINK` depends on the agent
 - v2 scripts in canvases: Slack may turn `:emoji:` codes or quotes in them into something else
 
 ## Development

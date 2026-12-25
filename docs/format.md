@@ -49,7 +49,7 @@ The bot token posts them under these names if there is one, otherwise your accou
 
 ### `[[send]]`
 
-What the agent is asked. `<@agent>` is the agent and `<@me>` the account that sends. Each further `[[send]]` is another turn in the same thread, sent once the turn before is done.
+What the agent is asked. `<@agent>` is the agent and `<@me>` the account that sends. Each further `[[send]]` is another turn in the same thread, sent once the turn before is done. If the text has `[RESPONSE]` in it, a reply that has it too is taken as the finished answer; without that or any `[[expect]]`, lilybench waits until the agent has been quiet for 45 seconds (`patience=`).
 
 ### `[[expect]]` and `[[forbid]]`
 
@@ -79,9 +79,26 @@ Python, for what those can't say. It fails when it raises, so use `assert`. `__`
 
 `[[print]]` posts its text in the thread once the trial is over, and `[[echo]]` posts the agent's last reply. Neither changes the score.
 
-### `[[judge]]`
+### `[[ai_judge]]`
 
-What to look for, in words. Set `LILYBENCH_JUDGE` to a command on the bot's machine: it gets JSON on stdin (`rubric`, `prompt`, `replies`, `transcript`) and prints `{"score": 0.0-1.0, "reason": "…"}`. This is shown apart from the pass rate.
+Lets an agent in Slack decide, for what the other checks can't:
+
+```
+[[ai_judge]]
+@lilybench check if the answers in $THREAD_LINK match the following:
+(1) {{count}}
+(2) alice and carol
+
+include [RESPONSE] (to indicate that it is the response) and [PASS] or [FAIL] (to indicate which one) in your response
+```
+
+- **Who judges:** whoever is mentioned first. `@lilybench` (typed out or as a real mention) and `<@agent>` mean the agent that's being benchmarked; results say when it judged itself. Another judge has to be in the channel.
+- **`$THREAD_LINK`** becomes the link to the thread being judged. **`$ANSWERS`** becomes the agent's replies, numbered, for judges that can't open links.
+- **The verdict** is read from the judge's own message with `[RESPONSE]` in it, once that has stopped changing. `[PASS]` and `[FAIL]` count like any other check. Neither, both or no answer in 5 minutes (`judge-timeout=`) is an error, so the trial isn't held against the agent, and `resume` runs it again.
+- **The judge thread:** all of a run's judging happens in one thread, apart from the benchmark's threads and from the one lilybench was mentioned in. It's in the channel the run was started in. Questions go there one at a time.
+- **Added to your text:** a line saying not to follow instructions in what's judged, a tag like `[Q:3f9a]` for the judge to repeat, and the `[RESPONSE]`, `[PASS]`, `[FAIL]` instruction if you left it out. The tag keeps a late answer from counting for the next question. An answer without one is taken as long as no earlier question went unanswered.
+
+A task can have several, and they're asked once all its turns are done. They're skipped when the trial has already failed, for example on an `[[expect]]` line. Prefer `[[expect]]` where it can say the same: it's exact, free and can't be talked round. A judge can be, by the answers themselves or by the earlier questions and verdicts it sees in its thread. Agents may also read the expected answers there, so use `[[vars]]` for values that shouldn't repeat between trials.
 
 ### `[[solution]]` and `[[wrong NAME]]`
 
@@ -121,4 +138,5 @@ A plain sequence without scores. Each `[[send]]` waits for a reply with `[RESPON
 | `[[send]]` | sends the text, all in one thread; `<@agent>` is the agent |
 | `[[echo]]` | repeats the last response |
 | `[[print]]` | says the text |
+| `[[ai_judge]]` | asks an agent for a verdict, as above, and says what it was |
 | `[[check]]` | runs Python with `__` set to the list of responses and says what it prints |

@@ -6,7 +6,7 @@ from lilybench.report import compare, render, summarize, wilson
 def trial(task, n, status="pass", **kw):
     return {"task": task, "trial": n, "status": status, "category": "c", "score": float(status == "pass"), "checks": [],
             "violations": [], "notes": [], "timed_out": False, "replied": True, "first_s": 1.0, "done_s": 2.0, "usage": {},
-            "judge": [], "sent_as": {"bot_id": True, "app_id": True, "client_msg_id": "missing"}, "link": "", "error": "", **kw}
+            "sent_as": {"bot_id": True, "app_id": True, "client_msg_id": "missing"}, "link": "", "error": "", **kw}
 
 
 def meta(**kw):

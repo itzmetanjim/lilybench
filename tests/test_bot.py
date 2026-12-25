@@ -113,6 +113,19 @@ def test_what_a_script_prints_is_posted(slack, ask):
     assert texts[2:4] == ["sum #1: halfway", "sum #1: 42"]
 
 
+def test_ai_judged_results(slack, ask):
+    text = SCRIPT.replace("reply equals 43", "reply lacks 44\n[[ai_judge]]\n<@U0JUDGE001> is it 43 in $THREAD_LINK?")
+    f = slack.upload("j", text.encode())["id"]
+    fake.Judge(slack, lambda said, text: "[RESPONSE] [FAIL] it says 42")
+    start, _, summary, _, bad = ask(f"<@{fake.AGENT}> {f}")
+    assert "up to 3 messages" in start and "AI-judged: 1 verdict in 1 task, by judgebot" in summary
+    assert "missed: AI judge judgebot: it says 42 <https://" in bad and "|verdict>" in bad
+    assert "AI judge judgebot: [FAIL] it says 42 <https://" in ask("transcript late")[0]
+    assert "AI-judged" in ask(f"tasks {f}")[0]
+    slack.members[fake.CHANNEL].remove(fake.JUDGE)
+    assert ask(f"<@{fake.AGENT}> {f}") == ["judgebot should judge but isn't in this channel. invite it first"]
+
+
 def test_options():
     suite = parse_suite(SCRIPT)
     config, extra = bot.read_options("x3 maths late own-channels keep-going skip=pins,dm sender=user timeout=9 pending=^think".split(), FAST, suite)

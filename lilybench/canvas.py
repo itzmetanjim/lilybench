@@ -62,8 +62,10 @@ class _CanvasHTMLToText(HTMLParser):
             self._control_depth = max(0, self._control_depth - 1)
             if self._control_depth == 0:
                 text = "".join(self._control_buf).strip()
-                text = text[1:] if text.startswith("@") else text
-                self._buf.append(f"<@{text}>")
+                if text.startswith("#"):
+                    self._buf.append(f"<{text}>" if re.fullmatch(r"#C[A-Z0-9]{7,}", text) else text)
+                else:
+                    self._buf.append(f"<@{text.removeprefix('@')}>")
                 self._control_buf = []
 
     def handle_data(self, data):

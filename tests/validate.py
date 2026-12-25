@@ -49,9 +49,13 @@ def _validate_task(task: Task, trials: int) -> tuple[int, list[str]]:
     if len(everyone) < 3:
         mine.append("has no [[wrong …]] answer")
     with fake_bench() as (bench, agent):
+        right: list[str] = []
+        # This judge knows the solution, so it shows that the question, link and verdict get through.
+        fake.Judge(agent.slack, lambda said, text: f"[RESPONSE] {'[PASS]' if said == right else '[FAIL]'}")
         for name, choose in everyone.items():
             agent.choose = choose
             for n in range(trials):
+                right[:] = [a.arg for t in task.bind("validate", n).turns for a in t.solution if a.kind == "reply"]
                 r = bench.run_trial(task, "validate", n)
                 want = "pass" if name == "solution" else "fail"
                 if r.status != want:

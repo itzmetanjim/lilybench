@@ -24,6 +24,8 @@ BLOCK_RE = re.compile(r"^\[\[(.+?)\]\]$")
 MENTION_RE = re.compile(r"<@([A-Z0-9]+)(?:\|[^>]*)?>")
 VAR_RE = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}")
 SPEAKER_RE = re.compile(r"^([A-Z][\w .'-]{0,30}?)(?:\s*\[([a-z][a-z0-9_-]*)\])?:\s+(.*)$")
+# Any way to mention someone: a real mention, <@agent>, or @lilybench typed out.
+PING_RE = re.compile(r"<@(?:[A-Z0-9]+(?:\|[^>]*)?|agent)>|(?<![\w<@])@lilybench\b", re.I)
 # Scripts written before <@agent> existed name lilybench's own bot instead.
 LEGACY_AGENT = "<@U0BTKCV7KTL>"
 
@@ -51,7 +53,7 @@ def parse_blocks(text: str) -> list[tuple[str, str]]:
 
     def flush():
         if current_name is not None:
-            blocks.append((current_name.strip().lower(), "\n".join(current_lines).strip("\n")))
+            blocks.append((re.sub(r"^ai[ -]judge$", "ai_judge", current_name.strip().lower()), "\n".join(current_lines).strip("\n")))
 
     for line in kept_lines:
         m = BLOCK_RE.match(line.strip())
@@ -93,7 +95,7 @@ class Action:
 class Turn:
     prompt: str
     checks: list[Check] = field(default_factory=list)
-    judge: str = ""
+    judges: list[str] = field(default_factory=list)  # [[ai_judge]]
     code: str = ""
     say: list[tuple[str, str]] = field(default_factory=list)  # [[print]] and [[echo]]
     solution: list[Action] = field(default_factory=list)
@@ -141,7 +143,7 @@ class Task:
         for s in task.thread + task.channel:
             s.text, s.speaker = sub(s.text), sub(s.speaker)
         for t in task.turns:
-            t.prompt, t.judge, t.code = sub(t.prompt), sub(t.judge), sub(t.code)
+            t.prompt, t.code, t.judges = sub(t.prompt), sub(t.code), [sub(j) for j in t.judges]
             t.say = [(kind, sub(text)) for kind, text in t.say]
             t.checks = [c.bind(sub) for c in t.checks]
             for a in t.solution + [a for w in t.wrong.values() for a in w]:
@@ -311,14 +313,14 @@ def parse_suite(text: str, name: str = "script") -> Suite:
             if not body.strip():
                 raise ScriptError(f"{where}: nothing to send")
             task.turns.append(Turn(body.strip().replace(LEGACY_AGENT, "<@agent>")))
-        elif head in ("expect", "judge", "check", "print", "echo", "solution", "wrong"):
+        elif head in ("expect", "ai_judge", "check", "print", "echo", "solution", "wrong"):
             if not task.turns:
                 raise ScriptError(f"{where} comes before the task's first [[send]]")
             turn = task.turns[-1]
             if block == "expect":
                 turn.checks += _checks(body, "expect", where)
-            elif block == "judge":
-                turn.judge = body.strip()
+            elif block == "ai_judge":
+                turn.judges.append(body.strip())
             elif block == "check":
                 turn.code = body
             elif block in ("print", "echo"):
@@ -361,10 +363,12 @@ def _lint(task: Task) -> None:
 
     if not task.turns:
         raise bad("has no [[send]]")
-    if "<@agent>" not in task.turns[0].prompt:
+    if not PING_RE.search(task.turns[0].prompt):
         raise bad("the first [[send]] doesn't mention <@agent>, so the agent wouldn't see it")
-    if not any(c for t in task.turns for c in t.checks) and not any(t.code for t in task.turns):
+    if not any(c for t in task.turns for c in t.checks) and not any(t.code or t.judges for t in task.turns):
         raise bad("checks nothing")
+    if any(not PING_RE.search(j) for t in task.turns for j in t.judges):
+        raise bad("an [[ai_judge]] has to mention the agent that judges, or @lilybench for the benchmarked one")
     if task.space == "thread" and task.channel:
         raise bad("[[channel]] messages need 'space: channel'")
     if task.space == "channel" and task.thread:
@@ -375,7 +379,7 @@ def _lint(task: Task) -> None:
     known = {n for n, _ in task.vars}
     texts = [s.text + s.speaker for s in task.thread + task.channel]
     for t in task.turns:
-        texts += [t.prompt, t.judge, t.code, *(text for _, text in t.say), *(c.arg for c in t.checks), *(a.arg for a in t.solution),
+        texts += [t.prompt, t.code, *t.judges, *(text for _, text in t.say), *(c.arg for c in t.checks), *(a.arg for a in t.solution),
                   *(a.arg for w in t.wrong.values() for a in w)]
     texts += [c.arg for c in task.forbid]
     for text in texts:

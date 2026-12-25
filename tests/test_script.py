@@ -17,6 +17,12 @@ def test_canvas_html():
     assert parse_blocks(canvas_html_to_text(html)) == [("lilybench v1", ""), ("send", "<@U0AGENT001> say hi to <@agent>")]
 
 
+def test_canvas_ai_judge():
+    html = ("<p>[[AI judge]]<br><control><a>@U0JUDGE001</a></control> check $THREAD_LINK</p><p>(3) <control><a>#lounge</a></control></p>"
+            "<p>(4) <control><a>#C0LOUNGE1</a></control></p>")
+    assert parse_blocks(canvas_html_to_text(html)) == [("ai_judge", "<@U0JUDGE001> check $THREAD_LINK\n(3) #lounge\n(4) <#C0LOUNGE1>")]
+
+
 def test_a_trial_is_the_same_for_everyone_and_differs_between_trials():
     task = parse_suite(HEAD + "[[task a]]\n[[vars]]\nx = int 1 1000000\ny = x + 1\n[[send]]\n<@agent> {{x}}\n[[expect]]\nreply equals {{y}}").tasks[0]
     one, again, two = task.bind("s", 0), task.bind("s", 0), task.bind("s", 1)
@@ -30,6 +36,8 @@ def test_a_trial_is_the_same_for_everyone_and_differs_between_trials():
     ("[[task a]]\n[[expect]]\nreply contains x", "before the task's first"),
     ("[[task a]]\n[[send]]\nhi\n[[expect]]\nreply contains x", "doesn't mention"),
     ("[[task a]]\n" + SEND, "checks nothing"),
+    ("[[task a]]\n" + SEND + "[[ai_judge]]\nis $THREAD_LINK right?", "has to mention"),
+    ("[[task a]]\n" + SEND + "[[ai_judge]]\n@lilybench is it {{x}}?", "unknown variable"),
     ("[[task a]]\n" + SEND + "[[expect]]\nreply contains {{x}}", "unknown variable"),
     ("[[task a]]\n" + SEND + "[[expect]]\nreaction eyes on prompt", "needs: reactions"),
     ("[[task a]]\nneeds: reactions\n" + SEND + "[[expect]]\nreaction eyes on m1", "isn't there"),

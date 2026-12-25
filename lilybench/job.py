@@ -41,6 +41,8 @@ def start(bench: Bench, suite: Suite, root: Path, *, trials: int = 1, seed: str 
 def execute(run: Run, bench: Bench, suite: Suite, report: Callable[[Trial], None] = lambda t: None) -> Run:
     """Run what's left of a run and save it as it goes. Archives the channels it made even when it's stopped."""
     bench.journal = run.note_created
+    bench.judge_thread = run.meta.get("judge_thread", "")  # a resumed run goes on in the same one
+    bench.judge_owes = run.meta.get("judge_owes", False)
     done = {(t["task"], t["trial"]) for t in run.trials if t["status"] != "error"}
     status = "failed"
 
@@ -57,5 +59,5 @@ def execute(run: Run, bench: Bench, suite: Suite, report: Callable[[Trial], None
     finally:
         _, failed = clean_up(run.created, bench.control, bench.bot, messages=False)
         bench.warnings += [f"couldn't clean up {f}" for f in failed]
-        run.save(status=status, setup=bench.describe(), warnings=bench.warnings)
+        run.save(status=status, judge_thread=bench.judge_thread, judge_owes=bench.judge_owes, setup=bench.describe(), warnings=bench.warnings)
     return run

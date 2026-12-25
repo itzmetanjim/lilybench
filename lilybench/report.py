@@ -69,8 +69,10 @@ def summarize(trials: list[dict]) -> dict:
     if with_usage:
         keys = sorted({k for u in with_usage for k in u})
         out["usage"] = {"trials": len(with_usage), "mean": {k: mean(u.get(k, 0) for u in with_usage) for k in keys}}
-    if opinions := [j["score"] for t in ran for j in t.get("judge") or [] if j.get("score") is not None]:
-        out["judge"] = {"mean": mean(opinions), "count": len(opinions)}
+    if judged := [(t["task"], c) for t in ran for c in t["checks"] if c.get("ai")]:
+        out["ai"] = {"checks": len(judged), "tasks": len({name for name, _ in judged}),
+                     "by": sorted({c["check"].removeprefix("AI judge ") + (" (the agent itself)" if c["self"] else "")
+                                   for _, c in judged})}
     out["sent_as"] = {k: dict(Counter(str(t["sent_as"].get(k)) for t in ran if t.get("sent_as")))
                       for k in ("bot_id", "app_id", "client_msg_id")}
     return out
@@ -138,8 +140,8 @@ def headline(meta: dict, s: dict) -> list[str]:
         u = s["usage"]
         lines.append("Reported by the agent, per trial: " + ", ".join(f"{k} {v:.4g}" for k, v in u["mean"].items())
                      + f" ({u['trials']} trials)")
-    if "judge" in s:
-        lines.append(f"Judge's opinion (not part of the pass rate): {s['judge']['mean']:.2f} over {s['judge']['count']}")
+    if "ai" in s:
+        lines.append(f"AI-judged: {many(s['ai']['checks'], 'verdict')} in {many(s['ai']['tasks'], 'task')}, by {', '.join(s['ai']['by'])}")
     if s["errors"]:
         lines.append(f"Couldn't run: {s['errors']} trials (not counted above)")
     if skipped := meta.get("skipped"):
@@ -150,7 +152,8 @@ def headline(meta: dict, s: dict) -> list[str]:
 def why_not(t: dict) -> str:
     if t["error"]:
         return f"couldn't run: {t['error']}"
-    return "; ".join([f"missed: {c['check']}" for c in t["checks"] if not c["ok"]]
+    return "; ".join([f"missed: {c['check']}" + (f": {c['detail'][:300]} <{c['link']}|verdict>" if c.get("ai") else "")
+                      for c in t["checks"] if not c["ok"]]
                      + [f"unwanted: {v}" for v in t["violations"]] + t["notes"])
 
 
@@ -174,12 +177,11 @@ def transcript(trial: dict) -> str:
     head = f"*{trial['task']} #{trial['trial'] + 1}: {trial['status']}*" + (f" <{trial['link']}|see it>" if trial["link"] else "")
     lines = [head, *([why_not(trial)] if trial["status"] != "pass" else [])]
     for e in trial["transcript"]:
-        who = {"start": e.get("who"), "prompt": "lilybench asks"}.get(e["type"], f"agent, {e['type']}")
+        who = {"start": e.get("who"), "prompt": "lilybench asks", "judge": f"AI judge {e.get('who')}"}.get(e["type"], f"agent, {e['type']}")
         what = e.get("text") or e.get("name") or ""
         if e.get("files"):
             what = f"{what} [files: {', '.join(str(f) for f in e['files'])}]".strip()
-        lines.append(f"{e['t']:.1f} s  {who}" + (f" on {e['on']}" if e.get("on") else "") + f": {what}")
-    lines += [f"Judge: {j['score']} ({j['reason']})" for j in trial["judge"]]
+        lines.append(f"{e['t']:.1f} s  {who}" + (f" on {e['on']}" if e.get("on") else "") + f": {what}" + (f" <{e['link']}|see it>" if e.get("link") else ""))
     return "\n".join(lines)
 
 
@@ -194,6 +196,7 @@ def compare(a: tuple[dict, list[dict]], b: tuple[dict, list[dict]]) -> list[str]
         ("kind of sender", ma["setup"]["sender"]["kind"], mb["setup"]["sender"]["kind"]),
         ("who posts the starting messages", ma["setup"]["seeds_by"], mb["setup"]["seeds_by"]),
         ("timing settings", ma["config"], mb["config"]),
+        ("AI judge", {c["ai"] for t in ta for c in t["checks"] if c.get("ai")}, {c["ai"] for t in tb for c in t["checks"] if c.get("ai")}),
         ("set of tasks", set(ga), set(gb))) if x != y]
     if differ:
         parts.append("Not a like-for-like comparison: the runs differ in " + ", ".join(differ) + ".")

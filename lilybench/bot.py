@@ -26,7 +26,7 @@ from .store import Run
 log = logging.getLogger("lilybench")
 MAX_TRIALS = 20
 WORD_RE = re.compile(r'(?:<[^>]*>|"[^"]*"|[^\s"<])+')
-TIMES = ("timeout", "settle", "patience", "silence", "poll")
+TIMES = ("timeout", "settle", "patience", "silence", "poll", "judge-timeout")
 HELP = """*Benchmark an agent in this channel*
 `@lilybench @agent core`  run the built-in tasks once
 `@lilybench @agent core x3`  three times each
@@ -53,7 +53,7 @@ HELP = """*Benchmark an agent in this channel*
 `own-channels`  also run tasks that need a new private channel; it's archived afterwards
 `sender=user` or `sender=session`  which token asks
 `pending=^thinking`  a placeholder reply that isn't an answer yet
-`timeout=180` `patience=45` `settle=8` `silence=20` `poll=3`  waiting times in seconds
+`timeout=180` `patience=45` `settle=8` `silence=20` `poll=3` `judge-timeout=300`  waiting times in seconds
 `keep-going`  score an agent even if it never answers"""
 
 
@@ -63,7 +63,7 @@ class Benchmarks:
         self.creds = load_credentials()
         self.hide = job.hidden(self.creds)
         self.allowed = set(re.findall(r"[UW][A-Z0-9]+", os.environ.get("LILYBENCH_ALLOWED_USERS", "")))
-        self.config = base_config or Config(judge=os.environ.get("LILYBENCH_JUDGE", ""))
+        self.config = base_config or Config()
         self.active: dict[str, list[Bench]] = {}  # by channel
         self.scoring: set[str] = set()  # channels with a v2 run; two would see each other's messages
         self.lock = threading.Lock()
@@ -160,8 +160,14 @@ class Ask:
         with self._scoring(), self._working(agent, config) as bench:
             if not job.tasks_to_run(bench, suite, extra["only"], extra["cannot"]):
                 raise ValueError("none of those tasks can run here. `tasks` shows what each one needs")
+            self._check_judges(bench, suite, extra["only"], extra["cannot"])
             run = job.start(bench, suite, self.home.runs, source=source, **extra)
             self._go(run, bench, suite)
+
+    def _check_judges(self, bench: Bench, suite: Suite, only: list[str], cannot: list[str]) -> None:
+        judges = [j for t in job.tasks_to_run(bench, suite, only, cannot) for n in t.turns for j in n.judges]
+        if away := bench.missing_judges(judges):
+            raise ValueError(f"{', '.join(away)} should judge but isn't in this channel. invite it first")
 
     def do_resume(self, words: list[str]) -> None:
         run = self._find(words)
@@ -170,7 +176,8 @@ class Ask:
         suite = parse_suite(self._script(run.meta["source"]))
         if suite.digest != run.meta["suite"]["digest"]:
             raise ValueError("the script has changed since that run, so start a new one")
-        with self._scoring(), self._working(run.meta["setup"]["agent"]["id"], Config(**run.meta["config"])) as bench:
+        with self._scoring(), self._working(run.meta["setup"]["agent"]["id"], Config.load(run.meta["config"])) as bench:
+            self._check_judges(bench, suite, run.meta["only"], run.meta["cannot"])
             self._go(run, bench, suite)
 
     @contextmanager
@@ -198,7 +205,7 @@ class Ask:
         m = run.meta
         tasks = job.tasks_to_run(bench, suite, m["only"], m["cannot"])
         left = len(tasks) * m["trials"] - sum(t["status"] != "error" for t in run.trials)
-        each = m["trials"] * sum(len(t.thread) + len(t.channel) + len(t.turns) for t in tasks)
+        each = m["trials"] * sum(len(t.thread) + len(t.channel) + sum(1 + len(n.judges) for n in t.turns) for t in tasks)
         self.say("\n".join([
             f"Running {suite.name} on *{name_of(m)}*: {many(len(tasks), 'task')} x{m['trials']}, up to {many(each, 'message')}, asked with the "
             f"{bench.sender.kind} token. Run `{m['id']}`; `@lilybench stop` stops it.",
@@ -241,7 +248,8 @@ class Ask:
         lines = [f"*{suite.name} v{suite.version}*, {len(suite.tasks)} tasks"]
         for t in suite.tasks:
             needs = t.needs + (["own-channels"] if t.space == "channel" else [])
-            lines.append(f"• `{t.id}` ({t.category}, {t.difficulty}): {t.title}" + (f" [{', '.join(needs)}]" if needs else ""))
+            ai = ", AI-judged" if any(n.judges for n in t.turns) else ""
+            lines.append(f"• `{t.id}` ({t.category}, {t.difficulty}{ai}): {t.title}" + (f" [{', '.join(needs)}]" if needs else ""))
         self.say("\n".join(lines))
 
     def do_runs(self, words: list[str]) -> None:
@@ -291,6 +299,7 @@ class Ask:
         if account is None:
             raise ValueError("I no longer have a token for the account that posted those messages")
         done, failed = clean_up(run.created, account, SlackClient(self.home.creds["bot"]), messages=True)
+        run.save(judge_thread="", judge_owes=False)
         self.say("\n".join([f"cleaned up {many(done, 'thing')} from run `{run.meta['id']}`", *(f"• left: {f}" for f in failed)]))
 
     def do_doctor(self, words: list[str]) -> None:
@@ -387,7 +396,7 @@ def read_options(words: list[str], base: Config, suite: Suite) -> tuple[Config, 
         elif key == "sender" and value in ("auto", "session", "user"):
             config.sender = value
         elif key in TIMES and re.fullmatch(r"\d+(\.\d+)?", value):
-            setattr(config, key, float(value))
+            setattr(config, key.replace("-", "_"), float(value))
         elif key == "pending" and value:
             try:
                 re.compile(value)
