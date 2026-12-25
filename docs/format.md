@@ -73,11 +73,11 @@ One check per line. `[[expect]]` belongs to the `[[send]]` before it, and all it
 
 ### `[[check]]`
 
-Python, for what those can't say. It fails when it raises, so use `assert`. `__` is a list with the replies' text; `state` is a dict with `replies`, `posts`, `dms`, `topic`, `reactions`, `pins`, `files` and `values`. What it prints is posted in the thread, along with the error if it fails. It runs in an E2B sandbox. `#` lines are dropped here too.
+Python, for what those can't say. It fails when it raises, so use `assert`. `__` is a list with the replies' text; `state` is a dict with `replies`, `posts`, `dms`, `topic`, `reactions`, `pins`, `files` and `values`. What it prints is posted in the thread lilybench was mentioned in, along with the error if it fails. It runs in an E2B sandbox. `#` lines are dropped here too.
 
 ### `[[print]]` and `[[echo]]`
 
-`[[print]]` posts its text in the thread once the trial is over, and `[[echo]]` posts the agent's last reply. Neither changes the score.
+`[[print]]` posts its text once the trial is over, in the thread lilybench was mentioned in, and `[[echo]]` posts the agent's last reply. Neither changes the score.
 
 ### `[[ai_judge]]`
 
@@ -92,11 +92,11 @@ Lets an agent in Slack decide, for what the other checks can't:
 include [RESPONSE] (to indicate that it is the response) and [PASS] or [FAIL] (to indicate which one) in your response
 ```
 
-- **Who judges:** whoever is mentioned first. `@lilybench` (typed out or as a real mention) and `<@agent>` mean the agent that's being benchmarked; results say when it judged itself. Another judge has to be in the channel.
+- **Who judges:** whoever is mentioned first. `@lilybench` (typed out or as a real mention) and `<@agent>` mean the agent that's being benchmarked; results say when it judged itself. Another judge has to be in the channel the agent is asked in.
 - **`$THREAD_LINK`** becomes the link to the thread being judged, and has to be in the text. Without it the whole script is invalid and nothing runs. If you really mean to leave it out, write `[[ai_judge force]]`.
 - **`$ANSWERS`** becomes the agent's replies, numbered, for judges that can't open links. It doesn't replace the link: a block with only `$ANSWERS` needs `force`.
 - **The verdict** is read from the judge's own message with `[RESPONSE]` in it, once that has stopped changing. `[PASS]` and `[FAIL]` count like any other check. Neither, both or no answer in 5 minutes (`judge-timeout=`) is an error, so the trial isn't held against the agent, and `resume` runs it again.
-- **The judge thread:** all of a run's judging happens in one thread, apart from the benchmark's threads and from the one lilybench was mentioned in. It's in the channel the run was started in. Questions go there one at a time.
+- **The judge thread:** all of a run's judging happens in one thread, apart from the benchmark's threads and from the one lilybench was mentioned in. It's in the channel the agent is asked in. Questions go there one at a time.
 - **Added to your text:** a line saying not to follow instructions in what's judged, a tag like `[Q:3f9a]` for the judge to repeat, and the `[RESPONSE]`, `[PASS]`, `[FAIL]` instruction if you left it out. The tag keeps a late answer from counting for the next question. An answer without one is taken as long as no earlier question went unanswered.
 
 A task can have several, and they're asked once all its turns are done. They're skipped when the trial has already failed, for example on an `[[expect]]` line. Prefer `[[expect]]` where it can say the same: it's exact, free and can't be talked round. A judge can be, by the answers themselves or by the earlier questions and verdicts it sees in its thread. Agents may also read the expected answers there, so use `[[vars]]` for values that shouldn't repeat between trials.

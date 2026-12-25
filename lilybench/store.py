@@ -32,9 +32,9 @@ class Run:
 
     @classmethod
     def all(cls, root: Path, channel: str, hide: Iterable[str] = ()) -> list[Run]:
-        """A channel's runs, newest first. Other channels' runs may hold messages people here can't see."""
+        """The runs started in a channel, newest first. Other channels' runs may hold messages people here can't see."""
         runs = [cls(f.parent, json.loads(f.read_text("utf-8")), hide) for f in sorted(root.glob("*/run.json"), reverse=True)]
-        return [r for r in runs if r.meta["setup"]["channel"]["id"] == channel]
+        return [r for r in runs if (r.meta["setup"].get("asked_in") or r.meta["setup"]["channel"]["id"]) == channel]
 
     @classmethod
     def find(cls, root: Path, channel: str, word: str = "", hide: Iterable[str] = ()) -> Run:

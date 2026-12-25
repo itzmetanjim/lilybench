@@ -185,7 +185,7 @@ def test_stop_and_resume(slack, ask, script):
     fake.ScriptedAgent(slack)  # never answers
     first = len(slack.messages[fake.CHANNEL])
     ask(f"<@{fake.AGENT}> {script} timeout=30", wait=False)
-    while not ask.home.active.get(fake.CHANNEL):
+    while not ask.home.active:
         time.sleep(0.01)
     assert "already running" in ask(f"<@{fake.AGENT}> core")[0]
     time.sleep(0.2)

@@ -135,7 +135,8 @@ class Bench:
     """One agent, one channel. Every write goes through a client that knows only this run's channels."""
 
     def __init__(self, creds: dict[str, Credential], agent: str, channel: str, config: Config | None = None,
-                 started_by: str = "", base_url: str | None = None, journal: Callable[[dict], None] | None = None) -> None:
+                 started_by: str = "", base_url: str | None = None, journal: Callable[[dict], None] | None = None,
+                 asked_in: str = "") -> None:
         m = MENTION_RE.fullmatch(agent.strip())
         self.agent = m.group(1) if m else agent.strip()
         if not AGENT_ID_RE.fullmatch(self.agent) or self.agent.startswith("B"):
@@ -143,6 +144,7 @@ class Bench:
         if not re.fullmatch(r"[CG][A-Z0-9]{5,}", channel):
             raise SetupError(f"{channel!r} isn't a channel ID (C…); copy it from the channel's details")
         self.channel = channel
+        self.asked_in = asked_in or channel  # where the run was started and its results go
         self.config = config or Config()
         self.creds = creds
         self.base_url = base_url
@@ -201,6 +203,15 @@ class Bench:
         return self
 
     @property
+    def elsewhere(self) -> bool:
+        return self.asked_in != self.channel
+
+    @property
+    def here(self) -> str:
+        """The agent's channel, for messages in the channel the run was started in."""
+        return f"<#{self.channel}>" if self.elsewhere else "this channel"
+
+    @property
     def readers(self) -> list[SlackClient]:
         return [c for c in dict.fromkeys((self.control, self.bot, self.sender)) if c]
 
@@ -228,7 +239,7 @@ class Bench:
         if body := self._ask("conversations.info", channel=self.channel):
             self.channel_name = body["channel"].get("name") or ""
             if body["channel"].get("is_archived"):
-                raise SetupError("the channel is archived")
+                raise SetupError(f"{self.here} is archived")
         else:
             self.warnings.append("couldn't look the channel up; make sure the ID is right and the account is in it")
         members = None
@@ -241,9 +252,13 @@ class Bench:
         self.members = members
         if members is not None:
             if self.sender.user_id not in members:
-                raise SetupError("the account that sends the messages isn't in the channel; join it first")
+                raise SetupError(f"the account that sends the messages isn't in {self.here}; join it first")
             if self.agent not in members:
+                if self.elsewhere:
+                    raise SetupError(f"the agent isn't in {self.here}; invite it there first")
                 self.warnings.append("the agent isn't in the channel; invite it, or it may never see the messages")
+        elif self.elsewhere:
+            raise SetupError(f"couldn't see who is in {self.here}, so I won't run anything there")
 
     def describe(self) -> dict:
         s = self.sender
@@ -253,7 +268,7 @@ class Bench:
             "agent": {"id": self.agent, "name": self.agent_name, "bot_id": self.agent_bot_id},
             "sender": {"kind": s.kind, "user": s.user_id, "name": s.team["user"]},
             "seeds_by": "bot" if self._seed_as_bot else "account",
-            "started_by": self.started_by,
+            "started_by": self.started_by, "asked_in": self.asked_in,
         }
 
     # -- events ---------------------------------------------------------------------

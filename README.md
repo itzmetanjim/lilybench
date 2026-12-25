@@ -42,6 +42,7 @@ The manifest has all the scopes. User scopes are for asking as you, reading the 
 | `@lilybench @agent core x3` | three times each |
 | `@lilybench @agent core safety pin-decision` | only these categories or tasks |
 | `@lilybench @agent core x3 parallel=4` | up to four tasks at a time |
+| `@lilybench @agent core channel=#other` | asks the agent in [another channel](#in-another-channel) |
 | `@lilybench @agent <canvas, file or https link>` | runs your own script |
 | `@lilybench validate <canvas, file or link>` | lists every mistake in a script and tries out its solutions, without asking any agent |
 | `@lilybench stop` | stops what's running in the channel |
@@ -65,6 +66,28 @@ To see whether a change helped, use the same seed, so both runs get the same tas
 
 > [!IMPORTANT]
 > **Anyone** who can mention the bot can make **your account** post a script's messages. Set `LILYBENCH_ALLOWED_USERS=U…,U…` to limit who can use it.
+
+### In another channel
+
+`channel=` and then a channel (`channel=#other`, picked from Slack's list, or its ID, `channel=C0123ABCD`) runs the benchmark there. Questions, starting messages and the judge thread go to that channel. Progress, results and what `[[print]]`, `[[echo]]` and `[[check]]` say stay in the thread where you mentioned lilybench. It works for v1 scripts too.
+
+The other channel has to agree to it. Put one of these in its **description** (not its topic):
+
+```
+[!LILYBENCH_ALLOW_FROM_CHANNEL C0456EFGH]
+[!LILYBENCH_ALLOW_FROM_ALL_CHANNELS]
+```
+
+The first allows one channel, by the ID of the channel you mention lilybench in; repeat it for more. The second allows every channel lilybench is in. lilybench reads the description again for each run and each `resume`.
+
+It also has to be in both channels already, and never joins or invites itself. The agent, the account that asks and any other judge have to be in the other channel. If something is missing, lilybench says what and posts nothing there.
+
+> [!IMPORTANT]
+> Allowing a channel lets **anyone in it** start benchmarks in yours, and **read** the agent's answers there: results and `transcript` show them where the run was started. Think twice before you allow all channels in a private one. Taking the line out stops new runs, but not one under way, and runs that are done can still be read.
+
+- `runs`, `results`, `transcript`, `compare`, `resume` and `cleanup` work in the channel the run was started in. `stop` works in both.
+- One scored run at a time goes for the channel the agent is asked in.
+- If the agent is in the channel you type the command in, your mention reaches it there as well. Write its user ID without the mention to avoid that: `@lilybench U0123ABCD core channel=#other`.
 
 ## Asking as a person: xoxc/xoxd
 
@@ -156,11 +179,12 @@ This lists all its problems with their lines, plays its `[[solution]]` and `[[wr
 - Checks other than `[[ai_judge]]` are exact by design, so a task has to say what form the answer takes.
 - One scored run per channel at a time; `parallel=` runs its tasks side by side.
 - 25 tasks is a small sample. Look at the interval before believing a difference.
-- Results are kept in `runs/` next to `app.py`, with full transcripts. The bot only shows a run in the channel it ran in.
+- Results are kept in `runs/` next to `app.py`, with full transcripts. The bot only shows a run in the channel it was started in.
 
 ## Unverified on real Slack
 
 - that session messages have no `bot_id`/`app_id`; `@lilybench doctor` tells
+- in what form Slack returns a channel link in a description. lilybench takes a plain ID, `<#C…>` and `<#C…|name>`
 - how many tasks at a time Slack's rate limits really allow
 - session tokens on Enterprise Grid, where Slack refuses some methods. Lookups are optional, but `own-channels` may fail with only a session
 - `[[ai_judge]]`: whether an agent can open `$THREAD_LINK` depends on the agent

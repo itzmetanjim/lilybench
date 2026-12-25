@@ -31,6 +31,8 @@ class FakeSlack:
         self.messages: dict[str, list[dict]] = {CHANNEL: [], OTHER_CHANNEL: [], DM: []}
         self.members = {CHANNEL: [USER, BOT_USER, AGENT, JUDGE], OTHER_CHANNEL: [USER], DM: [USER, AGENT]}
         self.topics: dict[str, str] = {}
+        self.purposes: dict[str, str] = {}
+        self.public = {OTHER_CHANNEL}
         self.archived: set[str] = set()
         self.pins: dict[str, list[str]] = {}
         self.files: dict[str, dict] = {}
@@ -198,8 +200,9 @@ class FakeSlack:
         return c if c in self.messages and me in self.members[c] else ""
 
     def m_conversations_info(self, who: str, p: dict) -> dict:
-        c = self._channel(who, p)
-        return {"channel": {"id": c, "name": {CHANNEL: "lilytest"}.get(c, c.lower()), "is_archived": c in self.archived,
+        inside = self._channel(who, p)
+        c = inside or (p["channel"] if p["channel"] in self.public else "")
+        return {"channel": {"id": c, "is_member": bool(inside), "purpose": {"value": self.purposes.get(c, "")}, "name": {CHANNEL: "lilytest"}.get(c, c.lower()), "is_archived": c in self.archived,
                             "topic": {"value": self.topics.get(c, "")}}} if c else {"error": "channel_not_found"}
 
     def m_conversations_members(self, who: str, p: dict) -> dict:

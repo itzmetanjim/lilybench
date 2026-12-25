@@ -349,7 +349,17 @@ The person sends these in a channel that has lilybench in it, and for a run also
 | `@lilybench @AGENT <canvas link> x3 seed=7 label=new` | three times each, repeatable, with a name |
 | `@lilybench @AGENT <canvas link> safety own-channels` | one category, including tasks with `space: channel` |
 | `@lilybench @AGENT <canvas link> x3 parallel=4` | up to four tasks at a time. Tasks that check `post` or `dm` still run alone |
+| `@lilybench @AGENT <canvas link> channel=<#C0123ABCD>` | asks the agent in that channel instead, with the results still here |
 | `@lilybench @AGENT <canvas link> skip=pins,files` | leaves out what the agent has no tools for |
+
+Add `channel=` only when the person wants the agent asked in another channel. A bare ID works too: `channel=C0123ABCD`. lilybench refuses unless it's already in both channels and that channel's description (not its topic) has one of these in it, so tell the person which line to add and where:
+
+```
+[!LILYBENCH_ALLOW_FROM_CHANNEL <ID of the channel lilybench is mentioned in>]
+[!LILYBENCH_ALLOW_FROM_ALL_CHANNELS]
+```
+
+Suggest the first one: it lets one channel start benchmarks there and read the answers, where the second lets every channel lilybench is in. Don't change a channel's description yourself unless you were asked to. The agent and any other judge have to be in that channel, and nothing in the script changes.
 
 ## Old v1 scripts
 

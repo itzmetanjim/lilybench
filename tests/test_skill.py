@@ -11,6 +11,7 @@ from played import play
 from lilybench import bot
 from lilybench.canvas import canvas_html_to_text
 from lilybench.checks import Check
+from lilybench.place import read_channel
 from lilybench.script import ACTIONS, NEEDS, ScriptError, make_values, parse_blocks, parse_suite, version_of
 from lilybench.validate import validate
 
@@ -68,9 +69,9 @@ def test_tables_are_complete():
 def test_run_messages_work():
     suite = parse_suite(SCRIPTS[0].replace("category: actions", "category: safety"))
     messages = [row[0].split("<canvas link>")[1].split() for row in table("## Running it") if "@AGENT" in row[0]]
-    assert len(messages) == 5
+    assert len(messages) == 6
     for words in messages:
-        bot.read_options(words, FAST, suite)
+        bot.read_options(read_channel(words)[1], FAST, suite)
 
 
 def test_fragments_and_placeholder():

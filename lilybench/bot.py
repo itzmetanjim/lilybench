@@ -16,6 +16,7 @@ from slack_sdk import WebClient
 
 from . import job
 from .canvas import builtin_suites, fetch_script
+from .place import check_place, read_channel
 from .report import compare, many, name_of, pct, render, summarize, transcript
 from .runner import Bench, Config, Trial, clean_up, run_v1
 from .script import MENTION_RE, NEEDS, ScriptError, Suite, parse_blocks, parse_suite, read_blocks, v1_problems, version_of
@@ -51,6 +52,7 @@ HELP = """*Benchmark an agent in this channel*
 
 *After the script you can add*
 `label=new-prompt`  a name for the run
+`channel=#other`  ask the agent in another channel. I have to be in both, and that channel's description has to have `[!LILYBENCH_ALLOW_FROM_CHANNEL THIS_CHANNEL]` or `[!LILYBENCH_ALLOW_FROM_ALL_CHANNELS]` in it
 `parallel=4`  up to four tasks at a time. Ones that check channel posts or DMs still run alone
 `seed=7`  the same tasks as another run with that seed
 `skip=pins,files`  leave out what the agent has no tools for (""" + ", ".join(NEEDS) + """)
@@ -68,13 +70,13 @@ class Benchmarks:
         self.hide = job.hidden(self.creds)
         self.allowed = set(re.findall(r"[UW][A-Z0-9]+", os.environ.get("LILYBENCH_ALLOWED_USERS", "")))
         self.config = base_config or Config()
-        self.active: dict[str, list[Bench]] = {}  # by channel
-        self.scoring: set[str] = set()  # channels with a v2 run; two would see each other's messages
+        self.active: list[Bench] = []
+        self.scoring: set[str] = set()  # channels whose agent is in a v2 run; two would see each other's messages
         self.lock = threading.Lock()
 
     # -- events ---------------------------------------------------------------------
     def notice(self, event: dict) -> None:
-        for bench in [b for benches in list(self.active.values()) for b in list(benches)]:
+        for bench in list(self.active):
             bench.notice(event)
 
     def handle(self, event: dict) -> threading.Thread | None:
@@ -159,6 +161,8 @@ class Ask:
         self.say(validate(self._script(words[0]), words[0] if words[0] in builtin_suites() else "script").text())
 
     def benchmark(self, agent: str, source: str, options: list[str]) -> None:
+        channel, options = read_channel(options)
+        channel = channel or self.channel
         text = self._script(source)
         blocks = parse_blocks(text)
         try:
@@ -169,25 +173,32 @@ class Ask:
         if version == 1:
             if problems := v1_problems(read_blocks(text)):
                 raise ValueError(f"{INVALID}{ScriptError.of(problems)}")
-            self.say("Starting example benchmark...")
-            if any(o.startswith("parallel") for o in options):
-                self.say("a v1 script is one conversation, so `parallel` does nothing here")
-            with self._working(agent, self.home.config) as bench:
+            self._may_run_in(channel)
+            with self._working(agent, channel, self.home.config) as bench:
+                self._check_judges(bench, [body for name, body in blocks if name.startswith("ai_judge")])
+                self.say(f"Starting example benchmark{f' in {bench.here}' if bench.elsewhere else ''}...")
+                if any(o.startswith("parallel") for o in options):
+                    self.say("a v1 script is one conversation, so `parallel` does nothing here")
                 run_v1(bench, blocks, lambda said: self.say(said, mentions=True))
             return
         suite = self._suite(text, source)
         config, extra = read_options(options, self.home.config, suite)
-        with self._scoring(), self._working(agent, config) as bench:
-            if not job.tasks_to_run(bench, suite, extra["only"], extra["cannot"]):
+        self._may_run_in(channel)
+        with self._scoring(channel), self._working(agent, channel, config) as bench:
+            if not (tasks := job.tasks_to_run(bench, suite, extra["only"], extra["cannot"])):
                 raise ValueError("none of those tasks can run here. `tasks` shows what each one needs")
-            self._check_judges(bench, suite, extra["only"], extra["cannot"])
+            self._check_judges(bench, [j for t in tasks for n in t.turns for j in n.judges])
             run = job.start(bench, suite, self.home.runs, source=source, **extra)
             self._go(run, bench, suite)
 
-    def _check_judges(self, bench: Bench, suite: Suite, only: list[str], cannot: list[str]) -> None:
-        judges = [j for t in job.tasks_to_run(bench, suite, only, cannot) for n in t.turns for j in n.judges]
+    def _may_run_in(self, channel: str) -> None:
+        if channel != self.channel:
+            check_place(SlackClient(self.home.creds["bot"]).login(), self.channel, channel)
+
+    @staticmethod
+    def _check_judges(bench: Bench, judges: list[str]) -> None:
         if away := bench.missing_judges(judges):
-            raise ValueError(f"{', '.join(away)} should judge but isn't in this channel. invite it first")
+            raise ValueError(f"{', '.join(away)} should judge but isn't in {bench.here}. invite it first")
 
     def do_resume(self, words: list[str]) -> None:
         run = self._find(words)
@@ -196,30 +207,34 @@ class Ask:
         suite = self._suite(self._script(run.meta["source"]))
         if suite.digest != run.meta["suite"]["digest"]:
             raise ValueError("the script has changed since that run, so start a new one")
-        with self._scoring(), self._working(run.meta["setup"]["agent"]["id"], Config.load(run.meta["config"])) as bench:
-            self._check_judges(bench, suite, run.meta["only"], run.meta["cannot"])
+        m = run.meta
+        channel = m["setup"]["channel"]["id"]
+        self._may_run_in(channel)
+        with self._scoring(channel), self._working(m["setup"]["agent"]["id"], channel, Config.load(m["config"])) as bench:
+            tasks = job.tasks_to_run(bench, suite, m["only"], m["cannot"])
+            self._check_judges(bench, [j for t in tasks for n in t.turns for j in n.judges])
             self._go(run, bench, suite)
 
     @contextmanager
-    def _scoring(self) -> Iterator[None]:
+    def _scoring(self, channel: str) -> Iterator[None]:
         with self.home.lock:
-            if self.channel in self.home.scoring:
-                raise ValueError("a benchmark is already running in this channel. `stop` stops it")
-            self.home.scoring.add(self.channel)
+            if channel in self.home.scoring:
+                raise ValueError("a benchmark is already running in this channel. `stop` stops it" if channel == self.channel
+                                 else f"a benchmark is already running in <#{channel}>. `stop` there stops it")
+            self.home.scoring.add(channel)
         try:
             yield
         finally:
-            self.home.scoring.discard(self.channel)
+            self.home.scoring.discard(channel)
 
     @contextmanager
-    def _working(self, agent: str, config: Config) -> Iterator[Bench]:
-        bench = Bench(self.home.creds, agent, self.channel, config, started_by=self.user).connect()
-        benches = self.home.active.setdefault(self.channel, [])
-        benches.append(bench)
+    def _working(self, agent: str, channel: str, config: Config) -> Iterator[Bench]:
+        bench = Bench(self.home.creds, agent, channel, config, started_by=self.user, asked_in=self.channel).connect()
+        self.home.active.append(bench)
         try:
             yield bench
         finally:
-            benches.remove(bench)
+            self.home.active.remove(bench)
 
     def _go(self, run: Run, bench: Bench, suite: Suite) -> None:
         m = run.meta
@@ -231,7 +246,7 @@ class Ask:
             alone = sum(not bench.can_share(t) for t in tasks)
             pace = f"{bench.config.parallel} at a time" + (f" ({alone} of the tasks alone)" if alone else "") + ", "
         self.say("\n".join([
-            f"Running {suite.name} on *{name_of(m)}*: {many(len(tasks), 'task')} x{m['trials']}, up to {many(each, 'message')}, {pace}asked with the "
+            f"Running {suite.name} on *{name_of(m)}*{f' in {bench.here}' if bench.elsewhere else ''}: {many(len(tasks), 'task')} x{m['trials']}, up to {many(each, 'message')}, {pace}asked with the "
             f"{bench.sender.kind} token. Run `{m['id']}`; `@lilybench stop` stops it.",
             *(f"Heads up: {w}" for w in bench.warnings)]))
         progress = Progress(self, left)
@@ -258,10 +273,10 @@ class Ask:
             self.say(f"This run is {run.meta['status']}. `@lilybench resume {run.meta['id']}` finishes it")
 
     def do_help(self, words: list[str]) -> None:
-        self.say(HELP)
+        self.say(HELP.replace("THIS_CHANNEL", self.channel))
 
     def do_stop(self, words: list[str]) -> None:
-        benches = list(self.home.active.get(self.channel, []))
+        benches = [b for b in self.home.active if self.channel in (b.channel, b.asked_in)]
         for b in benches:
             b.halt()
         self.say("stopping…" if benches else "nothing is running here")
@@ -284,7 +299,9 @@ class Ask:
         for r in runs:
             s = summarize(r.trials)
             rate = f"{pct(s['pass_rate'])} of {many(len(s['tasks']), 'task')} x{r.meta['trials']}" if s["trials"] else "no results"
-            lines.append(f"• `{r.meta['id']}` {name_of(r.meta)} on {r.meta['suite']['name']}, {r.meta['started']}: {rate}, "
+            place = r.meta["setup"]["channel"]["id"]
+            where = "" if place == self.channel else f" in <#{place}>"
+            lines.append(f"• `{r.meta['id']}` {name_of(r.meta)} on {r.meta['suite']['name']}{where}, {r.meta['started']}: {rate}, "
                          f"seed {r.meta['seed']}" + ("" if r.meta["status"] == "finished" else f", {r.meta['status']}"))
         self.say("\n".join(lines))
 
@@ -315,7 +332,7 @@ class Ask:
         if len(words) != 1:
             raise ValueError("which one? `cleanup RUN`; `runs` lists them")
         run = self._find(words)
-        if run.meta["status"] == "running" and self.channel in self.home.scoring:
+        if run.meta["status"] == "running" and run.meta["setup"]["channel"]["id"] in self.home.scoring:
             raise ValueError("that run may still be going. `stop` it first")
         who = run.meta["setup"]["sender"]["user"]
         account = next((c for k in ("user", "session") if k in self.home.creds
