@@ -11,15 +11,17 @@ lilybench is a Slack bot. Someone mentions it with an agent and a script, it ask
 
 1. Write the bench as a v2 script (below).
 2. **Put it in a new Slack canvas**, unless you were told to put it somewhere else.
-3. Give back the canvas link, one line per task on what it tests, and these two messages, ready to paste. The first one checks the bench without asking any agent, so tell the person to send it first:
+3. Give back the canvas link, one line per task on what it tests, and these two messages, ready to paste. The first one finds mistakes in the bench without asking any agent, so tell the person to send it first:
 
    ```
    @lilybench validate <canvas link>
    ```
 
    ```
-   @lilybench @AGENT <canvas link> x3
+   @lilybench @AGENT <canvas link>
    ```
+
+   Give the run message exactly like that, with nothing after the link. Don't add a repeat count such as `x3`, or any other option, unless the person asked for it.
 
 If `validate` finds problems, fix them in the canvas and have it run again.
 
@@ -49,8 +51,6 @@ suite: my-bench
 - Read the canvas back if you can, and compare it with what you wrote.
 
 If you have no tool that makes canvases, or it fails, say so and give the script as a file or in a code block for the person to paste into a canvas. Never give a canvas link you didn't get from a tool.
-
-> Not confirmed on real Slack yet: that lilybench reads a code block in a canvas back exactly as written, and which sharing it needs to open the canvas. Slack's docs say that mentions in code blocks stay plain text; the rest follows from how lilybench reads canvases. That's why `validate` comes first.
 
 ## A complete example
 
@@ -334,7 +334,7 @@ Five to ten good tasks beat thirty similar ones. Mix difficulties and categories
 - Your solution passes every check and each wrong answer fails at least one.
 - No message line starts with `#`, `--` or `//` unless it has a `\` in front.
 - Every `[[ai_judge]]` has `$THREAD_LINK` in its text.
-- Your answer has the `validate` message, before the message that runs the bench.
+- Your answer has the `validate` message, before the message that runs the bench. Neither has `x3` or another option the person didn't ask for.
 - Placeholders such as `<@JUDGE_USER_ID>` are named in your answer.
 
 ## Running it
@@ -345,12 +345,20 @@ The person sends these in a channel that has lilybench in it, and for a run also
 |---|---|
 | `@lilybench validate <canvas link>` | lists every mistake with its line, and tries out the solutions and wrong answers. Asks no agent, so it can't test AI judges or `[[check]]` Python |
 | `@lilybench tasks <canvas link>` | lists the tasks |
-| `@lilybench @AGENT <canvas link>` | runs every task once |
-| `@lilybench @AGENT <canvas link> x3 seed=7 label=new` | three times each, repeatable, with a name |
-| `@lilybench @AGENT <canvas link> safety own-channels` | one category, including tasks with `space: channel` |
-| `@lilybench @AGENT <canvas link> x3 parallel=4` | up to four tasks at a time. Tasks that check `post` or `dm` still run alone |
-| `@lilybench @AGENT <canvas link> channel=<#C0123ABCD>` | asks the agent in that channel instead, with the results still here |
-| `@lilybench @AGENT <canvas link> skip=pins,files` | leaves out what the agent has no tools for |
+| `@lilybench @AGENT <canvas link>` | runs every task once. This is the one to hand over |
+
+These can be added after the link. They're here so you can answer questions about them; leave them out of the message you hand over unless the person asked for one:
+
+| Option | Does |
+|---|---|
+| `x3` | runs every task three times |
+| `seed=7` | the same random values as another run with that seed |
+| `label=new` | gives the run a name |
+| `safety` | only that category, or that task |
+| `own-channels` | includes tasks with `space: channel` |
+| `parallel=4` | up to four tasks at a time. Tasks that check `post` or `dm` still run alone |
+| `channel=<#C0123ABCD>` | asks the agent in that channel instead, with the results still here |
+| `skip=pins,files` | leaves out what the agent has no tools for |
 
 Add `channel=` only when the person wants the agent asked in another channel. A bare ID works too: `channel=C0123ABCD`. lilybench refuses unless it's already in both channels and that channel's description (not its topic) has one of these in it, so tell the person which line to add and where:
 

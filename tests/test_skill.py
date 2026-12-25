@@ -68,10 +68,16 @@ def test_tables_are_complete():
 
 def test_run_messages_work():
     suite = parse_suite(SCRIPTS[0].replace("category: actions", "category: safety"))
-    messages = [row[0].split("<canvas link>")[1].split() for row in table("## Running it") if "@AGENT" in row[0]]
-    assert len(messages) == 6
-    for words in messages:
-        bot.read_options(read_channel(words)[1], FAST, suite)
+    options = [row[0] for row in table("## Running it")[3:]]
+    assert len(options) == 8
+    for word in options:
+        bot.read_options(read_channel([word])[1], FAST, suite)
+
+
+def test_the_run_message_has_no_options():
+    runs = re.findall(r"@lilybench @AGENT <canvas link>[^`\n]*", SKILL)
+    assert len(runs) == 2 and set(runs) == {"@lilybench @AGENT <canvas link>"}
+    assert "Don't add a repeat count such as `x3`" in SKILL
 
 
 def test_fragments_and_placeholder():

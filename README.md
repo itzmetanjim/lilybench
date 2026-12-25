@@ -188,7 +188,6 @@ This lists all its problems with their lines, plays its `[[solution]]` and `[[wr
 - how many tasks at a time Slack's rate limits really allow
 - session tokens on Enterprise Grid, where Slack refuses some methods. Lookups are optional, but `own-channels` may fail with only a session
 - `[[ai_judge]]`: whether an agent can open `$THREAD_LINK` depends on the agent
-- v2 scripts in canvases: Slack may turn `:emoji:` codes or quotes in them into something else
 
 ## Development
 
