@@ -83,7 +83,8 @@ class _CanvasHTMLToText(HTMLParser):
 def canvas_html_to_text(html: str) -> str:
     parser = _CanvasHTMLToText()
     parser.feed(html)
-    return parser.get_text().replace("\u00a0", " ")
+    # Empty lines may hold a zero-width space.
+    return parser.get_text().replace("\u00a0", " ").replace("\u200b", "")
 
 
 def _decode(data: bytes, content_type: str) -> str:

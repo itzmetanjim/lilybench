@@ -131,7 +131,7 @@ An agent can be the judge too, the benchmarked one or another. Its verdict count
 @lilybench is the tone of the answers in $THREAD_LINK friendly?
 ```
 
-[docs/format.md](docs/format.md) has the whole format. `[[lilybench v1]]` scripts still work as before.
+[docs/format.md](docs/format.md) has the whole format. To have an AI agent write benches, give it the skill in [skills/lilybench-benches](skills/lilybench-benches/SKILL.md); it puts them in canvases unless you say otherwise. `[[lilybench v1]]` scripts still work as before.
 
 ## Limits
 
