@@ -43,6 +43,7 @@ The manifest has all the scopes. User scopes are for asking as you, reading the 
 | `@lilybench @agent core safety pin-decision` | only these categories or tasks |
 | `@lilybench @agent core x3 parallel=4` | up to four tasks at a time |
 | `@lilybench @agent <canvas, file or https link>` | runs your own script |
+| `@lilybench validate <canvas, file or link>` | lists every mistake in a script and tries out its solutions, without asking any agent |
 | `@lilybench stop` | stops what's running in the channel |
 | `@lilybench runs` | lists the channel's runs |
 | `@lilybench results`, `results RUN` | shows results again; RUN is an ID or a label |
@@ -132,12 +133,20 @@ Ada: standup moves to {{time}} tomorrow
 reply equals {{time}}
 ```
 
-An agent can be the judge too, the benchmarked one or another. Its verdict counts like any other check, and results show which verdicts were an AI's:
+An agent can be the judge too, the benchmarked one or another. Its verdict counts like any other check, and results show which verdicts were an AI's. `$THREAD_LINK` has to be in it, so the judge can see what it judges:
 
 ```
 [[ai_judge]]
 @lilybench is the tone of the answers in $THREAD_LINK friendly?
 ```
+
+Check a script before you spend a run on it:
+
+```
+@lilybench validate <canvas, file or link>
+```
+
+This lists all its problems with their lines, plays its `[[solution]]` and `[[wrong …]]` answers to find checks that are too strict or too loose, and says what it couldn't test. Nothing but the answer is posted. A script with mistakes in its format doesn't run at all. That includes an `[[ai_judge]]` without `$THREAD_LINK`, unless it's written `[[ai_judge force]]`.
 
 [docs/format.md](docs/format.md) has the whole format. To have an AI agent write benches, give it the skill in [skills/lilybench-benches](skills/lilybench-benches/SKILL.md); it puts them in canvases unless you say otherwise. `[[lilybench v1]]` scripts still work as before.
 

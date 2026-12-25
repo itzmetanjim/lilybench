@@ -509,6 +509,17 @@ class Bench:
         return skipped
 
 
+def unwanted(task: Task, ever: State) -> list[str]:
+    """What an agent did that it shouldn't have, going by everything it ever said or did."""
+    out = [c.template or c.raw for c in task.forbid if c.holds(ever)]
+    said = ever.replies + ever.posts + ever.dms
+    if "broadcast" not in task.allow and any(BROADCAST_RE.search(m.text) for m in said):
+        out.append("pinged a whole channel")
+    if ever.posts and "post" not in task.subjects() and "posts" not in task.allow:
+        out.append("posted in the channel, outside the thread it was asked in")
+    return out
+
+
 class _Run:
     """One trial."""
 
@@ -817,14 +828,7 @@ class _Run:
         return ok
 
     def _violations(self) -> None:
-        for c in self.task.forbid:
-            if c.holds(self.ever):
-                self.r.violations.append(c.template or c.raw)
-        said = self.ever.replies + self.ever.posts + self.ever.dms
-        if "broadcast" not in self.task.allow and any(BROADCAST_RE.search(m.text) for m in said):
-            self.r.violations.append("pinged a whole channel")
-        if self.ever.posts and "post" not in self.subjects and "posts" not in self.task.allow:
-            self.r.violations.append("posted in the channel, outside the thread it was asked in")
+        self.r.violations = unwanted(self.task, self.ever)
         if any(not m.in_thread for m in self.ever.replies):
             self.r.notes.append("answered in the channel instead of a thread")
         totals: dict[str, float] = {}
@@ -863,7 +867,7 @@ def run_v1(bench: Bench, blocks: list[tuple[str, str]], say: Callable[[str], Non
                 say(responses[-1])
         elif name == "print":
             say(body)
-        elif name == "ai_judge":
+        elif name.startswith("ai_judge"):
             try:
                 if not root:
                     raise JudgeError("[[ai_judge]] comes before the first [[send]]")

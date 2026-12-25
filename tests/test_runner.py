@@ -373,6 +373,14 @@ def test_a_judge_in_a_new_channel_is_invited(slack, bench):
     assert len(questions(slack)) == 1  # asked in the main channel
 
 
+def test_forced_without_a_link(slack, bench):
+    judged(slack, "3")
+    slack.listeners["judge"] = lambda c, m: slack.add(c, {"user": fake.JUDGE, "text": "[RESPONSE] [PASS]", "thread_ts": m["ts"]}) \
+        if m["text"].startswith(f"<@{fake.JUDGE}>") else None
+    text = JUDGED.replace("[[ai_judge]]\n@lilybench", f"[[ai_judge force]]\n<@{fake.JUDGE}>").replace("$THREAD_LINK", "$ANSWERS")
+    assert one(bench(), suite(text)).status == "pass"
+
+
 def test_ai_judge_in_a_v1_script(slack, bench):
     judged(slack, "[RESPONSE] 3")
     judge(slack, "[RESPONSE] [FAIL] it's 4, <@U0AGENT001>")

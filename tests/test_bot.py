@@ -125,6 +125,32 @@ def test_ai_judged_results(slack, ask):
     assert ask(f"<@{fake.AGENT}> {f}") == ["judgebot should judge but isn't in this channel. invite it first"]
 
 
+def test_validate_and_the_judge_without_a_link(slack, ask):
+    def script(text):
+        return slack.upload("s", text.encode())["id"]
+
+    judged = SCRIPT.replace("reply equals 43", "reply equals 43\n[[ai_judge]]\n@lilybench is it 43? $ANSWERS")
+    f = script(judged)
+    why = ("line 15, `late`: this [[ai_judge]] has no $THREAD_LINK, so the judge can't see the conversation it should judge. "
+           "Add $THREAD_LINK to its text, or write [[ai_judge force]] if you really mean to leave it out")
+    before = len(slack.messages[fake.CHANNEL])
+    assert ask(f"<@{fake.AGENT}> {f}") == [f"this script isn't valid, so it can't run:\n{why}"]
+    (said,) = ask(f"validate {f}")
+    assert said.startswith(f"*tiny* has 1 problem, so fix it first:\n• {why}\n")
+    assert len(slack.messages[fake.CHANNEL]) == before + 4  # no agent was asked anything
+    for force in ("ai_judge force", "AI judge force"):
+        (said,) = ask(f"validate {script(judged.replace('ai_judge', force))}")
+        assert said.startswith("*tiny* is valid.") and "what its AI judge would say" in said
+    in_canvas = f"<h1>My bench</h1><pre>{judged.replace('ai_judge', 'ai_judge force').replace('<', '&lt;').replace('>', '&gt;')}</pre>"
+    assert ask(f"validate {slack.upload('canvas', in_canvas.encode())['id']}")[0].startswith("*tiny* is valid.")
+    v1 = "[[lilybench v1]]\n[[send]]\n<@agent> hi [RESPONSE]\n[[ai_judge]]\n@lilybench nice?"
+    f = script(v1)
+    assert "line 4: this [[ai_judge]] has no $THREAD_LINK" in ask(f"<@{fake.AGENT}> {f}")[0] and "line 4: this" in ask(f"validate {f}")[0]
+    assert "is valid" in ask(f"validate {script(v1.replace('judge', 'judge force'))}")[0]
+    assert "*core* is valid. 25 tasks." in ask("validate core")[0]
+    assert "which script?" in ask("validate")[0]
+
+
 def test_options():
     suite = parse_suite(SCRIPT)
     config, extra = bot.read_options("x3 maths late own-channels keep-going parallel=4 skip=pins,dm sender=user timeout=9 pending=^think".split(), FAST, suite)

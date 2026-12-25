@@ -1,4 +1,4 @@
-"""Testing the checks: do they accept a right answer and refuse the others?
+"""Testing whole runs: does a right answer pass and does every other one fail?
 
 Each task is played on a fake Slack by scripted agents: its [[solution]] must pass, a silent
 agent must fail and each [[wrong …]] must fail. No model and no real Slack are involved.
@@ -55,8 +55,8 @@ def _validate_task(task: Task, trials: int) -> tuple[int, list[str]]:
         for name, choose in everyone.items():
             agent.choose = choose
             for n in range(trials):
-                right[:] = [a.arg for t in task.bind("validate", n).turns for a in t.solution if a.kind == "reply"]
-                r = bench.run_trial(task, "validate", n)
+                right[:] = [a.arg for t in task.bind("play", n).turns for a in t.solution if a.kind == "reply"]
+                r = bench.run_trial(task, "play", n)
                 want = "pass" if name == "solution" else "fail"
                 if r.status != want:
                     mine.append(f"'{name}' should {want} but got {r.status}: {_why(r)}")
@@ -64,7 +64,7 @@ def _validate_task(task: Task, trials: int) -> tuple[int, list[str]]:
     return len(everyone), mine
 
 
-def validate(suite: Suite, trials: int = 3, report: Callable[[str], None] = print) -> list[str]:
+def play(suite: Suite, trials: int = 3, report: Callable[[str], None] = print) -> list[str]:
     problems: list[str] = []
     with ThreadPoolExecutor(8) as pool:  # each task has a fake Slack of its own
         for task, (count, mine) in zip(suite.tasks, pool.map(lambda t: _validate_task(t, trials), suite.tasks), strict=True):

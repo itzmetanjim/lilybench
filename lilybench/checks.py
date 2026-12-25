@@ -213,8 +213,7 @@ class Check:
         if subject in TEXT_SUBJECTS and verb in ("contains", "lacks", "equals") and arg:
             c.arg = _unquote(arg)
         elif subject in TEXT_SUBJECTS and verb == "matches":
-            if "{{" not in arg:
-                _regex(arg)
+            _regex(re.sub(r"\{\{.*?\}\}", "x", arg))
         elif subject in ("reply", "post", "dm") and verb in ("count", "words", "lines", "chars"):
             _number(arg)
         elif subject in ("reply", "post", "dm") and verb == "json":

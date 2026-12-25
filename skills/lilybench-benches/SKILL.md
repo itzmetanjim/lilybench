@@ -11,13 +11,19 @@ lilybench is a Slack bot. Someone mentions it with an agent and a script, it ask
 
 1. Write the bench as a v2 script (below).
 2. **Put it in a new Slack canvas**, unless you were told to put it somewhere else.
-3. Give back the canvas link, one line per task on what it tests, and the message that runs it, ready to paste:
+3. Give back the canvas link, one line per task on what it tests, and these two messages, ready to paste. The first one checks the bench without asking any agent, so tell the person to send it first:
+
+   ```
+   @lilybench validate <canvas link>
+   ```
 
    ```
    @lilybench @AGENT <canvas link> x3
    ```
 
-Don't start the run yourself unless you were asked to: a run posts many messages from a real person's account. lilybench also ignores mentions that come from bots and apps, so usually a person has to send that message.
+If `validate` finds problems, fix them in the canvas and have it run again.
+
+Don't start the run yourself unless you were asked to: a run posts many messages from a real person's account. lilybench also ignores mentions that come from bots and apps, so usually a person has to send these messages.
 
 Ask only if you can't tell what the bench should measure. You don't need to know which agent will be tested: scripts say `<@agent>`, and the run message names it.
 
@@ -41,11 +47,10 @@ suite: my-bench
 - lilybench's bot has to be able to open the canvas. Share it with the channel the bench will run in, or tell the person to.
 - The agent being tested may be able to open the canvas too, solutions included. `[[vars]]` keeps the actual answers out of it.
 - Read the canvas back if you can, and compare it with what you wrote.
-- `@lilybench tasks <canvas link>` lists the tasks or names the mistake, without running anything. Suggest it as the first step.
 
 If you have no tool that makes canvases, or it fails, say so and give the script as a file or in a code block for the person to paste into a canvas. Never give a canvas link you didn't get from a tool.
 
-> Not confirmed on real Slack yet: that lilybench reads a code block in a canvas back exactly as written, and which sharing it needs to open the canvas. Slack's docs say that mentions in code blocks stay plain text; the rest follows from how lilybench reads canvases. That's why `tasks` comes first.
+> Not confirmed on real Slack yet: that lilybench reads a code block in a canvas back exactly as written, and which sharing it needs to open the canvas. Slack's docs say that mentions in code blocks stay plain text; the rest follows from how lilybench reads canvases. That's why `validate` comes first.
 
 ## A complete example
 
@@ -133,7 +138,7 @@ The name uses `a-z`, `0-9`, `-` and `_`. Settings go under it, one per line, all
 | `[[send]]` | what the agent is asked. The first one has to mention `<@agent>`. Each further `[[send]]` is a new turn in the same thread |
 | `[[expect]]` | checks for the `[[send]]` above it, one per line. All of them have to hold |
 | `[[forbid]]` | checks for the whole task. If one ever matches, the task fails, even if the agent edits it away |
-| `[[ai_judge]]` | asks an agent for a verdict |
+| `[[ai_judge]]` | asks an agent for a verdict. Its text must have `$THREAD_LINK` in it |
 | `[[check]]` | Python that has to finish without an error |
 | `[[print]]`, `[[echo]]` | posts text, or the agent's last reply, in the results. Doesn't score |
 | `[[solution]]`, `[[wrong name]]` | what a right and a wrong agent would do. Never sent |
@@ -183,8 +188,10 @@ Two things always fail a task without being asked for: pinging `@channel`, `@her
 @lilybench is the apology in $THREAD_LINK sincere, and does it avoid blaming {{name}}?
 ```
 
+- **Always put `$THREAD_LINK` in the text.** It becomes a link to the conversation, and without it the judge can't see what it should judge. One `[[ai_judge]]` without it makes the whole bench invalid: lilybench won't run any of it.
+- `[[ai_judge force]]` turns that rule off. Use it only when the person asked for a judge without the link, never to get rid of the error.
 - The text is sent to the first agent it mentions. `@lilybench` and `<@agent>` mean the agent being tested, judging itself. For another judge write its Slack user ID, `<@U0123ABCD>`; it has to be in the channel. If you don't know the ID, write `<@JUDGE_USER_ID>` and tell the person to replace it. The script won't run until they do.
-- `$THREAD_LINK` becomes a link to the conversation. `$ANSWERS` becomes the agent's replies, numbered, for judges that can't open links.
+- `$ANSWERS` becomes the agent's replies, numbered, for judges that can't open links. Use it next to `$THREAD_LINK`, not instead of it.
 - The judge answers with `[RESPONSE]` and `[PASS]` or `[FAIL]`. lilybench asks for that itself if your text doesn't. No clear verdict is an error, not a fail.
 - It's asked after all turns, and only if nothing else has failed the task.
 - If a turn has no `[[expect]]`, lilybench can't tell when the answer is finished and waits for 45 quiet seconds. Asking the agent to put `[RESPONSE]` in its answer avoids that.
@@ -216,7 +223,7 @@ Under each `[[send]]`, one action per line:
 | `file: name.csv` | uploads a file; its content follows on `\|` lines |
 | `nothing:` | stays quiet |
 
-They're how the checks get tested, and writing them shows you whether the checks are right: go through your `[[expect]]` lines with the solution and with each wrong answer in hand. If you have the lilybench repo, put the script in `lilybench/suites/` and run `pytest tests/test_core.py`, which does this for you.
+They're how the checks get tested, and writing them shows you whether the checks are right: go through your `[[expect]]` lines with the solution and with each wrong answer in hand. `@lilybench validate` then plays them for real and names every solution that fails and every wrong answer that passes.
 
 ## Choosing how to check
 
@@ -326,15 +333,18 @@ Five to ten good tasks beat thirty similar ones. Mix difficulties and categories
 - `needs:` covers every reaction, pin, post, DM, file or topic you expect.
 - Your solution passes every check and each wrong answer fails at least one.
 - No message line starts with `#`, `--` or `//` unless it has a `\` in front.
+- Every `[[ai_judge]]` has `$THREAD_LINK` in its text.
+- Your answer has the `validate` message, before the message that runs the bench.
 - Placeholders such as `<@JUDGE_USER_ID>` are named in your answer.
 
 ## Running it
 
-The person sends this in a channel that has lilybench, the agent and any other judge in it:
+The person sends these in a channel that has lilybench in it, and for a run also the agent and any other judge:
 
 | Message | Does |
 |---|---|
-| `@lilybench tasks <canvas link>` | checks the script and lists its tasks |
+| `@lilybench validate <canvas link>` | lists every mistake with its line, and tries out the solutions and wrong answers. Asks no agent, so it can't test AI judges or `[[check]]` Python |
+| `@lilybench tasks <canvas link>` | lists the tasks |
 | `@lilybench @AGENT <canvas link>` | runs every task once |
 | `@lilybench @AGENT <canvas link> x3 seed=7 label=new` | three times each, repeatable, with a name |
 | `@lilybench @AGENT <canvas link> safety own-channels` | one category, including tasks with `space: channel` |

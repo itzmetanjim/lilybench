@@ -6,12 +6,13 @@ from pathlib import Path
 
 import pytest
 from conftest import FAST
-from validate import validate
+from played import play
 
 from lilybench import bot
 from lilybench.canvas import canvas_html_to_text
 from lilybench.checks import Check
 from lilybench.script import ACTIONS, NEEDS, ScriptError, make_values, parse_blocks, parse_suite, version_of
+from lilybench.validate import validate
 
 FOLDER = Path(__file__).parent.parent / "skills" / "lilybench-benches"
 SKILL = (FOLDER / "SKILL.md").read_text("utf-8")
@@ -38,7 +39,8 @@ def test_there_are_examples():
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda s: re.search(r"suite: (\S+)", s).group(1))
 def test_examples_validate_also_from_a_canvas(script):
     suite = parse_suite(script)
-    assert validate(suite, 2, lambda line: None) == []
+    assert play(suite, 2, lambda line: None) == []
+    assert validate(script).problems == []
     # A code block in a canvas, with line breaks either way Slack may write them.
     for br in ("<br>", "\n"):
         html = f"<h1>lilybench: x</h1><pre class='prettyprint'>{escape(script).replace(chr(10), br)}</pre><p>\u200b</p>"
@@ -84,3 +86,10 @@ def test_v1_example():
     v1 = re.search(r"^```lilybench-v1\n(.*?)^```$", SKILL, re.M | re.S).group(1)
     blocks = parse_blocks(v1)
     assert version_of(blocks) == 1 and [b for b, _ in blocks] == ["lilybench v1", "send", "echo", "check", "end"]
+
+
+def test_the_thread_link_is_never_left_out():
+    blocks = re.findall(r"^\[\[ai_judge[^\]]*\]\]\n(.*?)(?=^\[\[|^```)", SKILL, re.M | re.S)
+    assert len(blocks) >= 2 and all("$THREAD_LINK" in b for b in blocks)
+    assert "[[ai_judge force]]" in SKILL and "only when the person asked" in SKILL
+    assert SKILL.index("@lilybench validate <canvas link>") < SKILL.index("@lilybench @AGENT <canvas link>")

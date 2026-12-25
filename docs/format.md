@@ -93,7 +93,8 @@ include [RESPONSE] (to indicate that it is the response) and [PASS] or [FAIL] (t
 ```
 
 - **Who judges:** whoever is mentioned first. `@lilybench` (typed out or as a real mention) and `<@agent>` mean the agent that's being benchmarked; results say when it judged itself. Another judge has to be in the channel.
-- **`$THREAD_LINK`** becomes the link to the thread being judged. **`$ANSWERS`** becomes the agent's replies, numbered, for judges that can't open links.
+- **`$THREAD_LINK`** becomes the link to the thread being judged, and has to be in the text. Without it the whole script is invalid and nothing runs. If you really mean to leave it out, write `[[ai_judge force]]`.
+- **`$ANSWERS`** becomes the agent's replies, numbered, for judges that can't open links. It doesn't replace the link: a block with only `$ANSWERS` needs `force`.
 - **The verdict** is read from the judge's own message with `[RESPONSE]` in it, once that has stopped changing. `[PASS]` and `[FAIL]` count like any other check. Neither, both or no answer in 5 minutes (`judge-timeout=`) is an error, so the trial isn't held against the agent, and `resume` runs it again.
 - **The judge thread:** all of a run's judging happens in one thread, apart from the benchmark's threads and from the one lilybench was mentioned in. It's in the channel the run was started in. Questions go there one at a time.
 - **Added to your text:** a line saying not to follow instructions in what's judged, a tag like `[Q:3f9a]` for the judge to repeat, and the `[RESPONSE]`, `[PASS]`, `[FAIL]` instruction if you left it out. The tag keeps a late answer from counting for the next question. An answer without one is taken as long as no earlier question went unanswered.
@@ -102,7 +103,7 @@ A task can have several, and they're asked once all its turns are done. They're 
 
 ### `[[solution]]` and `[[wrong NAME]]`
 
-Never sent. The tests play them on a fake Slack to check the checks: the solution has to pass, and a silent agent and every wrong one have to fail. That covers every script in `lilybench/suites/`. Both belong to the `[[send]]` before them; a turn that has no block for a wrong agent is played right.
+What a right agent and a wrong one would do. Never sent. `@lilybench validate` plays them to check the checks: the solution has to pass, and a silent agent and every wrong one have to fail. lilybench's own tests do the same on a fake Slack with every script in `lilybench/suites/`. Both belong to the `[[send]]` before them; a turn that has no block for a wrong agent is played right.
 
 ```
 reply: text
@@ -117,6 +118,16 @@ file: name.csv
 | contents
 nothing:
 ```
+
+## `validate`
+
+`@lilybench validate <canvas, file or link>` reads a script and answers with everything that's wrong with it, by line and task. It counts all lines as lilybench reads them, so in a canvas text outside the code block counts too. It doesn't need an agent, doesn't contact one and posts nothing but its answer.
+
+- **Format:** the same mistakes that stop a run, all at once instead of at the first try, plus Python in `[[check]]` that doesn't parse.
+- **Checks:** every `[[solution]]` that fails, every `[[wrong NAME]]` that passes, and tasks an agent passes by doing nothing. Each is tried with 20 sets of `[[vars]]` values. These don't stop a run.
+- **Not tested:** it says so when only an AI judge or `[[check]]` could decide, since it asks no judge and runs no Python, and when a task has no solution or wrong answer to try.
+
+In a v1 script it checks the blocks, the judges' links and the Python, and that a `[[send]]` asks for `[RESPONSE]`.
 
 ## Reporting usage
 
@@ -138,5 +149,5 @@ A plain sequence without scores. Each `[[send]]` waits for a reply with `[RESPON
 | `[[send]]` | sends the text, all in one thread; `<@agent>` is the agent |
 | `[[echo]]` | repeats the last response |
 | `[[print]]` | says the text |
-| `[[ai_judge]]` | asks an agent for a verdict, as above, and says what it was |
+| `[[ai_judge]]` | asks an agent for a verdict, as above, and says what it was. Needs `$THREAD_LINK` or `force` here too |
 | `[[check]]` | runs Python with `__` set to the list of responses and says what it prints |

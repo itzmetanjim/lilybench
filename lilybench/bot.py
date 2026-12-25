@@ -18,12 +18,14 @@ from . import job
 from .canvas import builtin_suites, fetch_script
 from .report import compare, many, name_of, pct, render, summarize, transcript
 from .runner import Bench, Config, Trial, clean_up, run_v1
-from .script import MENTION_RE, NEEDS, ScriptError, Suite, parse_blocks, parse_suite, version_of
+from .script import MENTION_RE, NEEDS, ScriptError, Suite, parse_blocks, parse_suite, read_blocks, v1_problems, version_of
 from .slack import SlackClient, SlackError, load_credentials, redact
 from .store import Run
+from .validate import validate
 
 log = logging.getLogger("lilybench")
 MAX_TRIALS = 20
+INVALID = "this script isn't valid, so it can't run:\n"
 MAX_PARALLEL = 10
 WORD_RE = re.compile(r'(?:<[^>]*>|"[^"]*"|[^\s"<])+')
 TIMES = ("timeout", "settle", "patience", "silence", "poll", "judge-timeout")
@@ -42,6 +44,7 @@ HELP = """*Benchmark an agent in this channel*
 `cleanup RUN`  delete the messages it posted
 
 *Also*
+`validate <canvas, file or link>`  find mistakes in a script and try out its solutions, without asking any agent
 `stop`  stop what's running in this channel
 `tasks`, `tasks <canvas, file or link>`  list the tasks in a script
 `doctor`  test which of your tokens agents will take for a person
@@ -143,6 +146,18 @@ class Ask:
         except Exception as e:
             raise ValueError(f"couldn't read the script: {e}") from None
 
+    @staticmethod
+    def _suite(text: str, source: str = "") -> Suite:
+        try:
+            return parse_suite(text, source if source in builtin_suites() else "script")
+        except ScriptError as e:
+            raise ValueError(f"{INVALID}{e}") from None
+
+    def do_validate(self, words: list[str]) -> None:
+        if len(words) != 1:
+            raise ValueError("which script? `validate <canvas, file or link>`")
+        self.say(validate(self._script(words[0]), words[0] if words[0] in builtin_suites() else "script").text())
+
     def benchmark(self, agent: str, source: str, options: list[str]) -> None:
         text = self._script(source)
         blocks = parse_blocks(text)
@@ -152,13 +167,15 @@ class Ask:
             raise ValueError(f"that doesn't look like a lilybench script ({e}). here's exactly what I tried to run:\n"
                              f"```\n{text}\n```") from None
         if version == 1:
+            if problems := v1_problems(read_blocks(text)):
+                raise ValueError(f"{INVALID}{ScriptError.of(problems)}")
             self.say("Starting example benchmark...")
             if any(o.startswith("parallel") for o in options):
                 self.say("a v1 script is one conversation, so `parallel` does nothing here")
             with self._working(agent, self.home.config) as bench:
                 run_v1(bench, blocks, lambda said: self.say(said, mentions=True))
             return
-        suite = parse_suite(text, source if source in builtin_suites() else "script")
+        suite = self._suite(text, source)
         config, extra = read_options(options, self.home.config, suite)
         with self._scoring(), self._working(agent, config) as bench:
             if not job.tasks_to_run(bench, suite, extra["only"], extra["cannot"]):
@@ -176,7 +193,7 @@ class Ask:
         run = self._find(words)
         if run.meta["status"] == "finished" and not any(t["status"] == "error" for t in run.trials):
             raise ValueError(f"run `{run.meta['id']}` is already finished")
-        suite = parse_suite(self._script(run.meta["source"]))
+        suite = self._suite(self._script(run.meta["source"]))
         if suite.digest != run.meta["suite"]["digest"]:
             raise ValueError("the script has changed since that run, so start a new one")
         with self._scoring(), self._working(run.meta["setup"]["agent"]["id"], Config.load(run.meta["config"])) as bench:
@@ -251,7 +268,7 @@ class Ask:
 
     def do_tasks(self, words: list[str]) -> None:
         source = words[0] if words else "core"
-        suite = parse_suite(self._script(source), source if source in builtin_suites() else "script")
+        suite = self._suite(self._script(source), source)
         lines = [f"*{suite.name} v{suite.version}*, {len(suite.tasks)} tasks"]
         for t in suite.tasks:
             needs = t.needs + (["own-channels"] if t.space == "channel" else [])
