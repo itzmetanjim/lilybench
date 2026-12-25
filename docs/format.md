@@ -1,0 +1,124 @@
+# Script format
+
+A script is a list of `[[name]]` blocks. Lines that start with `#`, `--`, `//` or a code fence are dropped everywhere, so headings and comments are fine. To keep such a line, start it with `\`.
+
+## Version 2
+
+```
+[[lilybench v2]]
+suite: name
+version: 1
+```
+
+Change `version` when you change tasks. Runs also store a hash of the script, and `compare` says when it differs.
+
+### `[[task name]]`
+
+| Setting | Values |
+|---|---|
+| `title`, `category`, `difficulty` | text, for reports |
+| `needs` | what the agent must be able to do: `reactions`, `pins`, `posting`, `dm`, `files`, `topic` |
+| `space` | `thread` (default), or `channel` for a private channel of its own |
+| `timeout` | seconds per turn, instead of `timeout=` |
+| `allow` | `posts` or `broadcast`, to not count these as unwanted |
+
+### `[[vars]]`
+
+One `name = value` per line, used as `{{name}}` anywhere in the task. No two random values in a task are the same.
+
+| Value | Gives |
+|---|---|
+| `int 10 99` | a whole number |
+| `pick red \| green \| blue` | one of these |
+| `name` | a first name |
+| `word` | a made-up word |
+| `code` | something like `K7QF-4MDX` |
+| `a + b * 2` | arithmetic on earlier numbers: `+ - * // %` |
+
+### `[[thread]]` and `[[channel]]`
+
+The messages that are there before the agent is asked: in the thread the prompt goes to, or (with `space: channel`) in the new channel.
+
+```
+Ada: a message
+Ada [plan]: a message with a label, so checks can name it
+| a second line of it
+```
+
+The bot token posts them under these names if there is one, otherwise your account does. The name is also in the text, because many agents only see one app behind all of them.
+
+### `[[send]]`
+
+What the agent is asked. `<@agent>` is the agent and `<@me>` the account that sends. Each further `[[send]]` is another turn in the same thread, sent once the turn before is done.
+
+### `[[expect]]` and `[[forbid]]`
+
+One check per line. `[[expect]]` belongs to the `[[send]]` before it, and all its lines have to hold. `[[forbid]]` covers the whole task: anything that matches at any time fails it, even if edited or removed later.
+
+| Check | Holds when |
+|---|---|
+| `reply contains TEXT` | whole words, so `42` isn't found in `1425`. Case, formatting and thousands separators don't matter. `A \| B` means either |
+| `reply lacks TEXT` | the opposite |
+| `reply equals TEXT` | the last reply is only that, apart from formatting, quotes, a full stop at the end or a mention in front |
+| `reply matches /REGEX/ims` | found in the replies; `{{values}}` in it are plain text |
+| `reply count == 0`, `words <= 30`, `lines == 3`, `chars < 500` | |
+| `reply json` | the last reply is JSON and nothing else (a code fence is fine) |
+| `reply json a.0.b = VALUE` | and holds this value, with the right type |
+| `reaction NAME on LABEL` | the agent reacted; the label can be `prompt` or `any`, the name can be `any` |
+| `pin on LABEL` | that message is pinned |
+| `topic equals TEXT` | also `contains`, `lacks`, `matches` |
+| `file name matches /REGEX/`, `file contains TEXT`, `file count == 1` | a file the agent uploaded |
+
+`reply` covers this turn's messages in the thread. `post` (a new message in the channel) and `dm` (from the agent to you) take the same checks. `no` in front turns a check around: `no reaction eyes on prompt`.
+
+### `[[check]]`
+
+Python, for what those can't say. It fails when it raises, so use `assert`. `__` is a list with the replies' text; `state` is a dict with `replies`, `posts`, `dms`, `topic`, `reactions`, `pins`, `files` and `values`. What it prints is posted in the thread, along with the error if it fails. It runs in an E2B sandbox. `#` lines are dropped here too.
+
+### `[[print]]` and `[[echo]]`
+
+`[[print]]` posts its text in the thread once the trial is over, and `[[echo]]` posts the agent's last reply. Neither changes the score.
+
+### `[[judge]]`
+
+What to look for, in words. Set `LILYBENCH_JUDGE` to a command on the bot's machine: it gets JSON on stdin (`rubric`, `prompt`, `replies`, `transcript`) and prints `{"score": 0.0-1.0, "reason": "…"}`. This is shown apart from the pass rate.
+
+### `[[solution]]` and `[[wrong NAME]]`
+
+Never sent. The tests play them on a fake Slack to check the checks: the solution has to pass, and a silent agent and every wrong one have to fail. That covers every script in `lilybench/suites/`. Both belong to the `[[send]]` before them; a turn that has no block for a wrong agent is played right.
+
+```
+reply: text
+| more text
+edit: new text of the last message
+react: eyes on prompt
+pin: LABEL
+post: text
+dm: text
+topic: text
+file: name.csv
+| contents
+nothing:
+```
+
+## Reporting usage
+
+Slack doesn't show an agent's tool calls or cost. An agent can add them to its reply as message metadata, and lilybench adds the numbers up per trial:
+
+```python
+client.chat_postMessage(channel=channel, thread_ts=ts, text=answer, metadata={
+    "event_type": "lilybench_usage",
+    "event_payload": {"tool_calls": 3, "input_tokens": 5120, "output_tokens": 240, "cost_usd": 0.013},
+})
+```
+
+## Version 1
+
+A plain sequence without scores. Each `[[send]]` waits for a reply with `[RESPONSE]` in it, so the prompt has to ask for that. A reply is taken once it has stayed the same for 5 seconds, since bots that stream edit theirs. It gives up after 5 minutes.
+
+| Block | Does |
+|---|---|
+| `[[send]]` | sends the text, all in one thread; `<@agent>` is the agent |
+| `[[echo]]` | repeats the last response |
+| `[[print]]` | says the text |
+| `[[check]]` | runs Python with `__` set to the list of responses and says what it prints |

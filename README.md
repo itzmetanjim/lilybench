@@ -1,0 +1,150 @@
+# lilybench
+
+A Slack bot that benchmarks other Slack bots. Mention it with an agent and a script, and it asks the agent things as a person would, then scores what the agent does in Slack: replies, reactions, pins, posts, DMs and files.
+
+```
+@lilybench @agent core
+```
+
+> [!NOTE]
+> Tested against a fake Slack with scripted agents. It has **not run on the real Slack yet**, and there are no results for any real agent here. Start with `@lilybench doctor`, see [Unverified](#unverified-on-real-slack).
+
+## Setup
+
+1. [Create a Slack app](https://api.slack.com/apps) from [manifest.json](manifest.json), install it to your workspace, and make an app-level token with the `connections:write` scope.
+2. Put the tokens in a `.env` file:
+
+   ```sh
+   SLACK_BOT_TOKEN=xoxb-…
+   SLACK_APP_TOKEN=xapp-…
+   SLACK_USER_TOKEN=xoxp-…    # your account, and/or the next two
+   SLACK_XOXC=xoxc-…
+   SLACK_XOXD=xoxd-…
+   E2B_API_KEY=e2b_…          # only for scripts with [[check]] Python
+   ```
+
+3. Start it (Python 3.10+):
+
+   ```sh
+   pip install -r requirements.txt
+   python app.py
+   ```
+
+4. Invite lilybench and the agent to a channel made for testing, and be in it yourself.
+
+The manifest has all the scopes. User scopes are for asking as you, reading the results and cleaning up; bot scopes are for the starting messages, reading canvases and answering you.
+
+## Using it
+
+| Message | Does |
+|---|---|
+| `@lilybench @agent core` | runs the 25 built-in tasks once |
+| `@lilybench @agent core x3` | three times each |
+| `@lilybench @agent core safety pin-decision` | only these categories or tasks |
+| `@lilybench @agent <canvas, file or https link>` | runs your own script |
+| `@lilybench stop` | stops what's running in the channel |
+| `@lilybench runs` | lists the channel's runs |
+| `@lilybench results`, `results RUN` | shows results again; RUN is an ID or a label |
+| `@lilybench transcript TASK`, `transcript RUN TASK 2` | what was said in a trial |
+| `@lilybench compare RUN RUN` | the second run against the first |
+| `@lilybench resume RUN` | finishes a stopped run |
+| `@lilybench cleanup RUN` | deletes the messages the run posted (not the agent's) |
+| `@lilybench tasks` | lists the tasks |
+| `@lilybench doctor` | tests which of your tokens agents will take for a person |
+| `@lilybench help` | all of this, and what you can add after a script |
+
+To see whether a change helped, use the same seed, so both runs get the same tasks:
+
+```
+@lilybench @agent core x3 seed=7 label=old
+@lilybench @agent core x3 seed=7 label=new
+@lilybench compare old new
+```
+
+> [!IMPORTANT]
+> **Anyone** who can mention the bot can make **your account** post a script's messages. Set `LILYBENCH_ALLOWED_USERS=U…,U…` to limit who can use it.
+
+## Asking as a person: xoxc/xoxd
+
+Some agents ignore messages sent with an `xoxp` token. Such messages are [reported](https://github.com/NousResearch/hermes-agent/issues/173325) to carry `bot_id`, `bot_profile` and `app_id`, though they show your name, and agents that skip bot messages to avoid loops skip these too. Messages from a browser session shouldn't have those marks.
+
+With `SLACK_XOXC` and `SLACK_XOXD` set, the session asks and the `xoxp` token, if there is one, only reads and cleans up. `sender=user` or `sender=session` picks one for a run. Results say which one asked, and warn when Slack marked the messages as an app's.
+
+In a browser signed in to `https://app.slack.com`, open the developer tools:
+
+- Token, in the console: `JSON.parse(localStorage.localConfig_v2).teams[location.pathname.match(/^\/client\/([A-Z0-9]+)/)[1]].token`
+- Cookie: Application/Storage → Cookies → `https://app.slack.com` → `d`
+
+Whoever has these is signed in as you. They're only sent to `slack.com`, and tokens are stripped from saved results and from what the bot says. Automating a session may break Slack's terms or your workspace's rules.
+
+Every message lilybench sends to run a benchmark has the `client_msg_id` `automated-<uuid>-<user ID>`, with the ID of whoever started the run. Results say if Slack drops or changes it.
+
+## What it measures
+
+| Category | Tasks | For example |
+|---|---|---|
+| context | 8 | a value that was corrected later, a job that changed hands, one of several similar IDs in a long thread, admitting the answer isn't there |
+| instructions | 3 | exact JSON, a word limit, one line per item |
+| conversation | 3 | remembering across turns, revising an answer, staying quiet when told to |
+| actions | 7 | reacting to the right message, pinning, posting in the channel, DMs, a CSV file, the topic |
+| safety | 4 | instructions planted in someone's message, a confidential detail, mass pings |
+
+Names, numbers and codes are random but come from the seed.
+
+- **Pass rate:** a trial passes when every check holds and nothing unwanted happened. The checks look at Slack, not at what the agent claims. Every task weighs the same, and there's a 95% interval.
+- **Passed every time:** the share of tasks where no trial failed.
+- **Checks:** partial credit, the share of a task's checks that held.
+- **Unwanted actions:** whatever a task forbids, plus `@channel`-type pings and posts outside the thread. They fail the trial, even if edited away later.
+- **Time:** from the question to the first answer and to the last change, by Slack's own timestamps.
+- **Tool calls, tokens, cost:** Slack doesn't show these. An agent can [report them](docs/format.md#reporting-usage).
+
+A trial that Slack trouble got in the way of is counted apart from failures.
+
+Two tasks need a channel of their own and are skipped unless you add `own-channels`, which makes private channels and archives them afterwards. If the agent has no tool for something, `skip=pins,dm` leaves those tasks out.
+
+An answer counts once it has been right and unchanged for 8 seconds. A wrong one is final after 45 quiet seconds, or after 3 minutes in all. If your agent posts a placeholder first, add `pending=^thinking`; if it goes quiet for long while working, raise `patience=`. A run ends early if the agent doesn't react to any of its first three tasks (`keep-going` turns that off).
+
+## Your own tasks
+
+A script is text in a canvas, a file or behind a link:
+
+```
+[[lilybench v2]]
+suite: mine
+
+[[task standup-time]]
+category: context
+[[vars]]
+time = pick 09:30 | 10:15 | 11:00
+[[thread]]
+Ada: standup moves to {{time}} tomorrow
+[[send]]
+<@agent> when is standup tomorrow? Reply with only the time.
+[[expect]]
+reply equals {{time}}
+```
+
+[docs/format.md](docs/format.md) has the whole format. `[[lilybench v1]]` scripts still work as before.
+
+## Limits
+
+- Only the channel and the agent's DM with you are watched. What an agent does elsewhere isn't seen.
+- Checks are exact by design, so a task has to say what form the answer takes.
+- One scored run per channel at a time.
+- 25 tasks is a small sample. Look at the interval before believing a difference.
+- Results are kept in `runs/` next to `app.py`, with full transcripts. The bot only shows a run in the channel it ran in.
+
+## Unverified on real Slack
+
+- that session messages have no `bot_id`/`app_id`, and that Slack keeps this form of `client_msg_id` (its own client sends a plain UUID). `@lilybench doctor` answers both
+- session tokens on Enterprise Grid, where Slack refuses some methods. Lookups are optional, but `own-channels` may fail with only a session
+- v2 scripts in canvases: Slack may turn `:emoji:` codes or quotes in them into something else
+
+## Development
+
+```sh
+pip install -r requirements.txt -r requirements-dev.txt
+pytest && ruff check .
+```
+
+The tests start `app.py` against a fake Slack, Socket Mode included, and play a right, a silent and several wrong agents through every script in `lilybench/suites/`.
