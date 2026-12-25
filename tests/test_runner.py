@@ -61,7 +61,7 @@ def test_an_agent_that_skips_app_messages_answers_a_session_but_not_xoxp(slack, 
     assert r.sent_as["bot_id"] and r.sent_as["app_id"]
     r = one(bench(("session", "bot")))
     assert r.status == "pass"
-    assert r.sent_as == {"bot_id": False, "app_id": False, "bot_profile": False, "client_msg_id": "kept"}
+    assert r.sent_as == {"bot_id": False, "app_id": False, "bot_profile": False}
 
 
 def test_the_session_posts_and_the_user_token_reads(slack, bench):
@@ -80,24 +80,10 @@ def test_sender_can_be_forced(slack, bench):
         bench(("user",), dataclasses.replace(FAST, sender="session"))
 
 
-def test_client_msg_id_names_whoever_started_the_run(slack, bench):
+def test_no_client_msg_id_is_sent(slack, bench):
     answers(slack, "42")
-    one(bench(started_by="U0STARTER1"))
     one(bench())
-    ids = [p["client_msg_id"] for who, m, p in slack.calls if m == "chat.postMessage" and who == "session"]
-    uid = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}"
-    assert re.fullmatch(rf"automated-{uid}-U0STARTER1", ids[0])
-    assert re.fullmatch(rf"automated-{uid}-{fake.USER}", ids[1])
-
-
-@pytest.mark.parametrize(("mode", "seen"), [("drop", "missing"), ("rewrite", "changed"), ("refuse", "missing")])
-def test_client_msg_id_not_kept_is_reported(slack, bench, mode, seen):
-    slack.client_msg_id = mode
-    answers(slack, "42")
-    b = bench(("session",))
-    r = one(b)
-    assert r.status == "pass" and r.sent_as["client_msg_id"] == seen
-    assert any("refused the client_msg_id" in w for w in b.warnings) == (mode == "refuse")
+    assert not any("client_msg_id" in p for _, _, p in slack.calls)
 
 
 # -- scoring ---------------------------------------------------------------------------

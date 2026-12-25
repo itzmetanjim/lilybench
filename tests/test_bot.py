@@ -84,8 +84,7 @@ def test_everything_after_a_run_happens_in_slack(slack, env, ask, script):
     assert "maths     100%  1" in table and "late  0/2   0%" in table
     assert bad.count("• late") == 2 and "missed: reply equals 43 <https://fake.slack.com/archives/" in bad
     prompts = [m for m in slack.messages[fake.CHANNEL] if "20 + 22" in m["text"]]
-    assert len(prompts) == 2 and all(re.fullmatch(r"automated-.{36}-U0STARTER1", m["client_msg_id"]) for m in prompts)
-    assert all("bot_id" not in m for m in prompts)
+    assert len(prompts) == 2 and all("bot_id" not in m for m in prompts)
     old = re.search(r"Run `(\w+)`", start).group(1)
 
     assert ask("results") == [summary, table, bad] == ask('results "old prompt"') == ask(f"results {old}")
@@ -128,11 +127,11 @@ def test_ai_judged_results(slack, ask):
 
 def test_options():
     suite = parse_suite(SCRIPT)
-    config, extra = bot.read_options("x3 maths late own-channels keep-going skip=pins,dm sender=user timeout=9 pending=^think".split(), FAST, suite)
+    config, extra = bot.read_options("x3 maths late own-channels keep-going parallel=4 skip=pins,dm sender=user timeout=9 pending=^think".split(), FAST, suite)
     assert extra == {"trials": 3, "only": ["maths", "late"], "cannot": ["pins", "dm"]}
-    assert (config.create_channels, config.keep_going, config.sender, config.timeout, config.pending) == (True, True, "user", 9, "^think")
+    assert (config.create_channels, config.keep_going, config.sender, config.timeout, config.pending, config.parallel) == (True, True, "user", 9, "^think", 4)
     assert not FAST.create_channels
-    for bad in ("x0", "x21", "banana", "skip=flying", "sender=me", "timeout=soon", "pending=(", "color=red"):
+    for bad in ("x0", "x21", "banana", "skip=flying", "sender=me", "timeout=soon", "pending=(", "color=red", "parallel=0", "parallel=11", "parallel=all"):
         with pytest.raises(ValueError):
             bot.read_options([bad], FAST, suite)
 
@@ -179,8 +178,8 @@ def test_stop_and_resume(slack, ask, script):
 def test_doctor(slack, ask):
     before = list(slack.messages[fake.CHANNEL])
     session, user = ask("doctor")
-    assert "looks like a person's message. client_msg_id kept as sent" in session
-    assert "marked as an app's message (bot_id, app_id, bot_profile)" in user and "dropped by Slack" in user
+    assert session.endswith("looks like a person's message")
+    assert "marked as an app's message (bot_id, app_id, bot_profile)" in user
     assert len(slack.messages[fake.CHANNEL]) == len(before) + 3
 
 
@@ -247,7 +246,8 @@ def mention(slack, text, until, timeout=40):
 def test_app_over_socket_mode(slack, app, script):
     always_42(slack)
     assert "Benchmark an agent" in mention(slack, "help", "x3")[0]
-    texts = mention(slack, f"<@{fake.AGENT}> {script} x2 {QUICK}", "Not passed")
+    texts = mention(slack, f"<@{fake.AGENT}> {script} x2 parallel=2 {QUICK}", "Not passed")
+    assert "up to 4 messages, 2 at a time, asked with" in texts[0]
     assert "4/4 trials: 2 passed, 2 failed. Finished" in texts and any("*Pass rate 50%*" in t for t in texts)
     assert "*sum #1: pass*" in mention(slack, "transcript sum", "agent, reply")[0]
     assert len(list((app / "runs").iterdir())) == 1
@@ -272,5 +272,5 @@ def test_v1_script_over_socket_mode(slack, app):
             slack.edit(c, msg, "[RESPONSE] 42")
 
     fake.ScriptedAgent(slack).respond = stream
-    texts = mention(slack, f"<@{fake.AGENT}> {v1}", "[RESPONSE]")
-    assert texts == ["Starting example benchmark...", "hello", "[RESPONSE] 42"]
+    texts = mention(slack, f"<@{fake.AGENT}> {v1} parallel=3", "[RESPONSE]")
+    assert texts == ["Starting example benchmark...", "a v1 script is one conversation, so `parallel` does nothing here", "hello", "[RESPONSE] 42"]

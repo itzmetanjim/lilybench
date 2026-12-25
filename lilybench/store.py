@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 import time
 from collections.abc import Iterable
 from pathlib import Path
@@ -15,6 +16,7 @@ from .slack import redact
 class Run:
     def __init__(self, path: Path, meta: dict, hide: Iterable[str] = ()) -> None:
         self.path, self.meta, self._hide = path, meta, tuple(hide)
+        self._lock = threading.Lock()
 
     @classmethod
     def create(cls, root: Path, meta: dict, hide: Iterable[str] = ()) -> Run:
@@ -50,7 +52,7 @@ class Run:
         (self.path / "run.json").write_text(self._clean(self.meta, 2) + "\n", "utf-8")
 
     def _append(self, name: str, data: dict) -> None:
-        with (self.path / name).open("a", encoding="utf-8") as f:
+        with self._lock, (self.path / name).open("a", encoding="utf-8") as f:
             f.write(self._clean(data) + "\n")
 
     def _lines(self, name: str) -> list[dict]:

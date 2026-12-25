@@ -36,7 +36,6 @@ class FakeSlack:
         self.files: dict[str, dict] = {}
         self.calls: list[tuple[str, str, dict]] = []  # (kind of token, method, params without the token)
         self.fail: dict[str, list[str]] = {}  # method -> errors to answer with, one per call
-        self.client_msg_id = "keep"  # keep | drop | rewrite | refuse
         self.listeners: dict[str, Callable[[str, dict], None]] = {}
         self._last_ts = 0.0
         self.socket: StreamRequestHandler | None = None  # the app's Socket Mode connection
@@ -247,14 +246,9 @@ class FakeSlack:
         c = self._channel(who, p)
         if not c:
             return {"error": "not_in_channel" if who == "bot" else "channel_not_found"}
-        cmid = p.get("client_msg_id")
-        if cmid and self.client_msg_id == "refuse":
-            return {"error": "invalid_arguments"}
         m: dict = {"user": BOT_USER if who == "bot" else USER, "text": p["text"]}
         if who != "session":
             m |= {"bot_id": BOT_BOT if who == "bot" else APP_BOT, "app_id": "A0BENCH", "bot_profile": {"app_id": "A0BENCH"}}
-        elif cmid and self.client_msg_id != "drop":
-            m["client_msg_id"] = cmid if self.client_msg_id == "keep" else "11111111-2222-4333-8444-555555555555"
         if p.get("username"):
             m["username"] = p["username"]
         if p.get("thread_ts"):

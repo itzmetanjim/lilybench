@@ -41,6 +41,7 @@ The manifest has all the scopes. User scopes are for asking as you, reading the 
 | `@lilybench @agent core` | runs the 25 built-in tasks once |
 | `@lilybench @agent core x3` | three times each |
 | `@lilybench @agent core safety pin-decision` | only these categories or tasks |
+| `@lilybench @agent core x3 parallel=4` | up to four tasks at a time |
 | `@lilybench @agent <canvas, file or https link>` | runs your own script |
 | `@lilybench stop` | stops what's running in the channel |
 | `@lilybench runs` | lists the channel's runs |
@@ -77,8 +78,6 @@ In a browser signed in to `https://app.slack.com`, open the developer tools:
 
 Whoever has these is signed in as you. They're only sent to `slack.com`, and tokens are stripped from saved results and from what the bot says. Automating a session may break Slack's terms or your workspace's rules.
 
-Every message lilybench sends to run a benchmark has the `client_msg_id` `automated-<uuid>-<user ID>`, with the ID of whoever started the run. Results say if Slack drops or changes it.
-
 ## What it measures
 
 | Category | Tasks | For example |
@@ -103,6 +102,15 @@ A trial that Slack trouble got in the way of is counted apart from failures.
 Two tasks need a channel of their own and are skipped unless you add `own-channels`, which makes private channels and archives them afterwards. If the agent has no tool for something, `skip=pins,dm` leaves those tasks out.
 
 An answer counts once it has been right and unchanged for 8 seconds. A wrong one is final after 45 quiet seconds, or after 3 minutes in all. If your agent posts a placeholder first, add `pending=^thinking`; if it goes quiet for long while working, raise `patience=`. A run ends early if the agent doesn't react to any of its first three tasks (`keep-going` turns that off).
+
+### Several tasks at a time
+
+`parallel=4` runs up to four trials side by side, each in its own thread; 10 is the most and one at a time is the default. Times are still measured per trial, but an agent may be slower or mix things up when it's asked several things at once. That can be what you want to test, so results show the setting and `compare` says when two runs differ in it.
+
+- Tasks that check posts in the channel or DMs run alone, after the others, because those can't be tied to one thread. In `core` that's 5 of the 25.
+- If the agent answers in the channel instead of a thread, it can't be told which question it meant. The trials it could belong to are then run again, and the rest of the run goes one at a time.
+- Judges are still asked one at a time, in the run's one judge thread. Waiting for a turn doesn't count towards a task's time or a judge's time limit.
+- lilybench looks for answers less often per trial, and slows down when Slack says so.
 
 ## Your own tasks
 
@@ -137,13 +145,14 @@ An agent can be the judge too, the benchmarked one or another. Its verdict count
 
 - Only the channel and the agent's DM with you are watched. What an agent does elsewhere isn't seen.
 - Checks other than `[[ai_judge]]` are exact by design, so a task has to say what form the answer takes.
-- One scored run per channel at a time.
+- One scored run per channel at a time; `parallel=` runs its tasks side by side.
 - 25 tasks is a small sample. Look at the interval before believing a difference.
 - Results are kept in `runs/` next to `app.py`, with full transcripts. The bot only shows a run in the channel it ran in.
 
 ## Unverified on real Slack
 
-- that session messages have no `bot_id`/`app_id`, and that Slack keeps this form of `client_msg_id` (its own client sends a plain UUID). `@lilybench doctor` answers both
+- that session messages have no `bot_id`/`app_id`; `@lilybench doctor` tells
+- how many tasks at a time Slack's rate limits really allow
 - session tokens on Enterprise Grid, where Slack refuses some methods. Lookups are optional, but `own-channels` may fail with only a session
 - `[[ai_judge]]`: whether an agent can open `$THREAD_LINK` depends on the agent
 - v2 scripts in canvases: Slack may turn `:emoji:` codes or quotes in them into something else

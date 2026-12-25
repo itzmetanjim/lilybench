@@ -66,7 +66,7 @@ def test_tables_are_complete():
 def test_run_messages_work():
     suite = parse_suite(SCRIPTS[0].replace("category: actions", "category: safety"))
     messages = [row[0].split("<canvas link>")[1].split() for row in table("## Running it") if "@AGENT" in row[0]]
-    assert len(messages) == 4
+    assert len(messages) == 5
     for words in messages:
         bot.read_options(words, FAST, suite)
 

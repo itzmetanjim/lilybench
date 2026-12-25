@@ -338,6 +338,7 @@ The person sends this in a channel that has lilybench, the agent and any other j
 | `@lilybench @AGENT <canvas link>` | runs every task once |
 | `@lilybench @AGENT <canvas link> x3 seed=7 label=new` | three times each, repeatable, with a name |
 | `@lilybench @AGENT <canvas link> safety own-channels` | one category, including tasks with `space: channel` |
+| `@lilybench @AGENT <canvas link> x3 parallel=4` | up to four tasks at a time. Tasks that check `post` or `dm` still run alone |
 | `@lilybench @AGENT <canvas link> skip=pins,files` | leaves out what the agent has no tools for |
 
 ## Old v1 scripts

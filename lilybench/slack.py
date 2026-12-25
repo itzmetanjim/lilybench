@@ -133,6 +133,7 @@ class SlackClient:
         self.user_id = ""
         self.team: dict[str, str] = {}
         self._local = threading.local()
+        self._not_before: dict[str, float] = {}  # by method, when Slack said to slow down
 
     @property
     def kind(self) -> str:
@@ -177,7 +178,12 @@ class SlackClient:
         }
         if self.kind == "session":  # the web client sends the token as a form field
             fields["token"] = self.cred.token
-        for attempt in range(8):
+        attempt, slowed = -1, 0
+        while slowed < 30:
+            # Every thread waits when one was told to, or they'd all keep running into the limit.
+            while (wait := self._not_before.get(method, 0) - time.monotonic()) > 0:
+                time.sleep(wait)
+            attempt += 1
             try:
                 r = self._http.post(self.base_url + method, data=fields, headers=self._headers(),
                                     timeout=30, allow_redirects=False)
@@ -188,7 +194,8 @@ class SlackClient:
                     continue
                 raise NoAnswer(method, type(e).__name__) from None
             if r.status_code == 429:
-                time.sleep(min(float(r.headers.get("Retry-After") or 1), 120))
+                self._not_before[method] = time.monotonic() + min(float(r.headers.get("Retry-After") or 1), 120)
+                slowed += 1
                 continue
             try:
                 body = r.json()

@@ -74,7 +74,7 @@ def summarize(trials: list[dict]) -> dict:
                      "by": sorted({c["check"].removeprefix("AI judge ") + (" (the agent itself)" if c["self"] else "")
                                    for _, c in judged})}
     out["sent_as"] = {k: dict(Counter(str(t["sent_as"].get(k)) for t in ran if t.get("sent_as")))
-                      for k in ("bot_id", "app_id", "client_msg_id")}
+                      for k in ("bot_id", "app_id")}
     return out
 
 
@@ -90,10 +90,6 @@ def sender_notes(meta: dict, s: dict) -> list[str]:
                      "messages won't answer; use an xoxc/xoxd session for those.")
     elif marked:
         notes.append("Slack marked the prompts as sent through an app even though a browser session sent them.")
-    ids = got["client_msg_id"]
-    if ids.get("changed") or ids.get("missing"):
-        notes.append("Slack didn't keep the client_msg_id lilybench set: "
-                     + ", ".join(f"{k} on {v}" for k, v in ids.items()) + " trials.")
     return notes
 
 
@@ -119,7 +115,12 @@ def name_of(meta: dict) -> str:
 def title(meta: dict) -> str:
     suite = meta["suite"]
     return (f"*{name_of(meta)}* on {suite['name']} v{suite['version']}, run `{meta['id']}`, "
-            f"asked with the {meta['setup']['sender']['kind']} token, seed {meta['seed']}")
+            f"asked with the {meta['setup']['sender']['kind']} token, seed {meta['seed']}"
+            + (f", {at_a_time(meta)} at a time" if at_a_time(meta) > 1 else ""))
+
+
+def at_a_time(meta: dict) -> int:
+    return meta["config"].get("parallel", 1)
 
 
 def headline(meta: dict, s: dict) -> list[str]:
@@ -195,7 +196,9 @@ def compare(a: tuple[dict, list[dict]], b: tuple[dict, list[dict]]) -> list[str]
         ("script", ma["suite"]["digest"], mb["suite"]["digest"]), ("seed", ma["seed"], mb["seed"]),
         ("kind of sender", ma["setup"]["sender"]["kind"], mb["setup"]["sender"]["kind"]),
         ("who posts the starting messages", ma["setup"]["seeds_by"], mb["setup"]["seeds_by"]),
-        ("timing settings", ma["config"], mb["config"]),
+        ("timing settings", *({k: v for k, v in m["config"].items() if k in ma["config"] and k in mb["config"] and k != "parallel"}
+                              for m in (ma, mb))),
+        ("how many tasks ran at a time", at_a_time(ma), at_a_time(mb)),
         ("AI judge", {c["ai"] for t in ta for c in t["checks"] if c.get("ai")}, {c["ai"] for t in tb for c in t["checks"] if c.get("ai")}),
         ("set of tasks", set(ga), set(gb))) if x != y]
     if differ:

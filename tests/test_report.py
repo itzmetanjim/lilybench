@@ -6,7 +6,7 @@ from lilybench.report import compare, render, summarize, wilson
 def trial(task, n, status="pass", **kw):
     return {"task": task, "trial": n, "status": status, "category": "c", "score": float(status == "pass"), "checks": [],
             "violations": [], "notes": [], "timed_out": False, "replied": True, "first_s": 1.0, "done_s": 2.0, "usage": {},
-            "sent_as": {"bot_id": True, "app_id": True, "client_msg_id": "missing"}, "link": "", "error": "", **kw}
+            "sent_as": {"bot_id": True, "app_id": True}, "link": "", "error": "", **kw}
 
 
 def meta(**kw):
@@ -31,7 +31,7 @@ def test_a_perfect_run_still_has_doubt():
 
 def test_render_says_how_the_prompts_looked():
     text = "\n".join(render(meta(), [trial("a", 0), trial("b", 0, "fail", violations=["reply contains {{x}}"], link="https://x")]))
-    assert "use an xoxc/xoxd session" in text and "missing on 2 trials" in text
+    assert "use an xoxc/xoxd session" in text
     assert "• b #1: unwanted: reply contains {{x}} <https://x|see it>" in text
     assert "Nothing could be run" in render(meta(), [])[0]
 

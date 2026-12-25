@@ -7,7 +7,6 @@ import os
 import re
 import threading
 import time
-import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from html import unescape
@@ -25,6 +24,7 @@ from .store import Run
 
 log = logging.getLogger("lilybench")
 MAX_TRIALS = 20
+MAX_PARALLEL = 10
 WORD_RE = re.compile(r'(?:<[^>]*>|"[^"]*"|[^\s"<])+')
 TIMES = ("timeout", "settle", "patience", "silence", "poll", "judge-timeout")
 HELP = """*Benchmark an agent in this channel*
@@ -48,6 +48,7 @@ HELP = """*Benchmark an agent in this channel*
 
 *After the script you can add*
 `label=new-prompt`  a name for the run
+`parallel=4`  up to four tasks at a time. Ones that check channel posts or DMs still run alone
 `seed=7`  the same tasks as another run with that seed
 `skip=pins,files`  leave out what the agent has no tools for (""" + ", ".join(NEEDS) + """)
 `own-channels`  also run tasks that need a new private channel; it's archived afterwards
@@ -152,6 +153,8 @@ class Ask:
                              f"```\n{text}\n```") from None
         if version == 1:
             self.say("Starting example benchmark...")
+            if any(o.startswith("parallel") for o in options):
+                self.say("a v1 script is one conversation, so `parallel` does nothing here")
             with self._working(agent, self.home.config) as bench:
                 run_v1(bench, blocks, lambda said: self.say(said, mentions=True))
             return
@@ -206,8 +209,12 @@ class Ask:
         tasks = job.tasks_to_run(bench, suite, m["only"], m["cannot"])
         left = len(tasks) * m["trials"] - sum(t["status"] != "error" for t in run.trials)
         each = m["trials"] * sum(len(t.thread) + len(t.channel) + sum(1 + len(n.judges) for n in t.turns) for t in tasks)
+        pace = ""
+        if bench.config.parallel > 1:
+            alone = sum(not bench.can_share(t) for t in tasks)
+            pace = f"{bench.config.parallel} at a time" + (f" ({alone} of the tasks alone)" if alone else "") + ", "
         self.say("\n".join([
-            f"Running {suite.name} on *{name_of(m)}*: {many(len(tasks), 'task')} x{m['trials']}, up to {many(each, 'message')}, asked with the "
+            f"Running {suite.name} on *{name_of(m)}*: {many(len(tasks), 'task')} x{m['trials']}, up to {many(each, 'message')}, {pace}asked with the "
             f"{bench.sender.kind} token. Run `{m['id']}`; `@lilybench stop` stops it.",
             *(f"Heads up: {w}" for w in bench.warnings)]))
         progress = Progress(self, left)
@@ -315,18 +322,15 @@ class Ask:
     def _examine(self, c: SlackClient) -> str:
         """Post a message, look at what an agent would see of it, and delete it."""
         c.writable.add(self.channel)
-        sent = f"automated-{uuid.uuid4()}-{self.user}"
-        ts = c.call("chat.postMessage", channel=self.channel, text="lilybench test message", client_msg_id=sent)["ts"]
+        ts = c.call("chat.postMessage", channel=self.channel, text="lilybench test message")["ts"]
         try:
             m = c.call("conversations.replies", channel=self.channel, ts=ts, limit=1)["messages"][0]
         finally:
             c.call("chat.delete", channel=self.channel, ts=ts)
         marks = [k for k in ("bot_id", "app_id", "bot_profile", "subtype") if m.get(k)]
-        got = m.get("client_msg_id")
-        kept = "kept as sent" if got == sent else f"changed by Slack to {got}" if got else "dropped by Slack"
         looks = (f"marked as an app's message ({', '.join(marks)}), so agents that skip those won't answer" if marks
                  else "looks like a person's message")
-        return f"*{c.kind} token* ({c.team['user']}): {looks}. client_msg_id {kept}"
+        return f"*{c.kind} token* ({c.team['user']}): {looks}"
 
 
 class Progress:
@@ -397,6 +401,10 @@ def read_options(words: list[str], base: Config, suite: Suite) -> tuple[Config, 
             config.sender = value
         elif key in TIMES and re.fullmatch(r"\d+(\.\d+)?", value):
             setattr(config, key.replace("-", "_"), float(value))
+        elif key == "parallel" and value.isdecimal():
+            if not 1 <= int(value) <= MAX_PARALLEL:
+                raise ValueError(f"between parallel=1 and parallel={MAX_PARALLEL}, please")
+            config.parallel = int(value)
         elif key == "pending" and value:
             try:
                 re.compile(value)

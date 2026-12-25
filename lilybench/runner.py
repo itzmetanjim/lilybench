@@ -8,6 +8,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
@@ -27,6 +28,10 @@ NOTICES = {"channel_join", "group_join", "channel_topic", "group_topic", "channe
 
 class Stopped(Exception):
     pass
+
+
+class Unclear(Exception):
+    """The agent wrote in the channel while several trials were under way, so whose it is can't be told."""
 
 
 class SetupError(RuntimeError):
@@ -57,6 +62,7 @@ class Config:
     create_channels: bool = False
     judge_timeout: float = 300.0  # for an [[ai_judge]] to answer
     pause: float = 1.0
+    parallel: int = 1  # trials at a time
     keep_going: bool = False  # don't give up on an agent that never answers
 
     @classmethod
@@ -92,6 +98,39 @@ class Trial:
         return asdict(self)
 
 
+class Watch:
+    """Waits for something to happen in a conversation, or for the time to look again."""
+
+    def __init__(self, bench: Bench, wants: Callable[[str, dict], bool]) -> None:
+        self.bench, self.wants = bench, wants
+        self.news = threading.Event()
+        self.events: deque[dict] = deque(maxlen=2000)
+        self.looked = 0.0
+
+    def __enter__(self) -> Watch:
+        self.bench.watches.append(self)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.bench.watches.remove(self)
+
+    def notice(self, channel: str, m: dict) -> None:
+        if self.wants(channel, m):
+            self.events.append(m)
+            self.news.set()
+
+    def take(self) -> list[dict]:
+        return [self.events.popleft() for _ in range(len(self.events))]
+
+    def pause(self) -> None:
+        """Never two looks within a second. Trials side by side look less often, to stay within Slack's limits."""
+        c = self.bench.config
+        self.news.wait(c.poll * max(1, c.parallel / 2))
+        self.bench.stop.wait(max(0.0, self.looked + min(1.0, c.poll) - time.monotonic()))
+        self.news.clear()
+        self.looked = time.monotonic()
+
+
 class Bench:
     """One agent, one channel. Every write goes through a client that knows only this run's channels."""
 
@@ -110,9 +149,10 @@ class Bench:
         self.started_by = started_by
         self.journal = journal or (lambda entry: None)
         self.stop = threading.Event()
-        self._news = threading.Event()
-        self._events: deque[tuple[str, dict]] = deque(maxlen=5000)
-        self._looked = 0.0
+        self.watches: list[Watch] = []
+        self.sharing: list[_Run] = []  # trials under way in the benchmark's channel
+        self.sharing_lock = threading.Lock()
+        self._judge_turn = threading.Lock()
         self.on_turn: Callable[[Task, int], None] | None = None
         self.agent_bot_id = ""
         self.agent_name = ""
@@ -216,51 +256,28 @@ class Bench:
             "started_by": self.started_by,
         }
 
-    # -- events and waiting -----------------------------------------------------------
+    # -- events ---------------------------------------------------------------------
     def notice(self, event: dict) -> None:
         """A message event from Slack. It ends a wait early and shows edits that are gone by the next look."""
         channel = event.get("channel", "")
-        if channel not in self.sender.writable:
-            return
         # Bots that stream their reply post a placeholder and then edit it. That arrives as
         # message_changed, with the real message inside.
         m = event.get("message", {}) if event.get("subtype") == "message_changed" else event
         if isinstance(m.get("ts"), str) and m.get("subtype") != "message_deleted":
-            self._events.append((channel, m))
-            self._news.set()
+            for watch in list(self.watches):
+                watch.notice(channel, m)
 
     def halt(self) -> None:
         self.stop.set()
-        self._news.set()
-
-    def pause(self) -> None:
-        """Until something happens or it's time to look again, but never two looks within a second."""
-        self._news.wait(self.config.poll)
-        self.stop.wait(max(0.0, self._looked + min(1.0, self.config.poll) - time.monotonic()))
-        self._news.clear()
-        self._looked = time.monotonic()
-
-    def events(self) -> list[tuple[str, dict]]:
-        return [self._events.popleft() for _ in range(len(self._events))]
+        for watch in list(self.watches):
+            watch.news.set()
 
     # -- writing --------------------------------------------------------------------
     def post(self, client: SlackClient, channel: str, text: str, thread: str | None = None, **extra: Any) -> str:
         """Post and note it for cleanup. Mass mentions are defused, whatever a script says."""
         text = BROADCAST_RE.sub(lambda m: m.group(0).replace("<!", "@").rstrip(">"), text)
-        msg_id = f"automated-{uuid.uuid4()}-{self.started_by}"
-        params = {"channel": channel, "text": text, "thread_ts": thread, "client_msg_id": msg_id, **extra}
-        try:
-            body = client.call("chat.postMessage", **params)
-        except SlackError as e:
-            if "client_msg_id" not in e.error and e.error not in ("invalid_arguments", "invalid_arg_name"):
-                raise
-            # A definite refusal, so nothing was posted. Say so rather than fail every task.
-            self._warn_once(f"Slack refused the client_msg_id ({e.error}); messages go out without it")
-            params.pop("client_msg_id")
-            body = client.call("chat.postMessage", **params)
-        ts = body["ts"]
+        ts = client.call("chat.postMessage", channel=channel, text=text, thread_ts=thread, **extra)["ts"]
         self.journal({"kind": "message", "channel": channel, "ts": ts, "by": "bot" if client is self.bot else "account"})
-        self._last_id = msg_id
         return ts
 
     def _warn_once(self, text: str) -> None:
@@ -315,6 +332,17 @@ class Bench:
         return f"{self.sender.team['url'].rstrip('/')}/archives/{channel}/p{ts.replace('.', '')}"
 
     def ask_judge(self, body: str, channel: str, thread: str, answers: list[str]) -> dict:
+        """Trials side by side take turns, since the judge thread is for one question at a time."""
+        while not self._judge_turn.acquire(timeout=0.2):
+            if self.stop.is_set():
+                raise Stopped
+        try:
+            with Watch(self, lambda c, m: c == self.channel and m.get("thread_ts") == self.judge_thread) as watch:
+                return self._ask_judge(body, channel, thread, answers, watch)
+        finally:
+            self._judge_turn.release()
+
+    def _ask_judge(self, body: str, channel: str, thread: str, answers: list[str], watch: Watch) -> dict:
         """Ask an agent for a verdict and wait for its [RESPONSE].
 
         A run has one thread for this, away from the benchmark's own. Questions go there one
@@ -365,7 +393,7 @@ class Bench:
                 why = ("answered without [RESPONSE]" if mine else f"answered without {tag}, so it may have meant an earlier question"
                        if any(not TAG_RE.search(message_text(m)) for m in theirs) else "didn't answer in the thread")
                 raise JudgeError(f"the judge {name} {why} within {self.config.judge_timeout:g} s: {link}")
-            self.pause()
+            watch.pause()
         verdicts = {v.upper() for v in VERDICT_RE.findall(said)}
         if len(verdicts) != 1:
             raise JudgeError(f"the judge {name} said {'both [PASS] and [FAIL]' if verdicts else 'neither [PASS] nor [FAIL]'}: {link}")
@@ -395,6 +423,13 @@ class Bench:
             return "has a Python check, which needs E2B_API_KEY"
         return ""
 
+    @staticmethod
+    def can_share(task: Task) -> bool:
+        """Whether a task can run beside others: everything it checks has to be tied to its own thread or channel."""
+        if "dm" in task.subjects():
+            return False
+        return task.space == "channel" or not ("post" in task.subjects() or "posts" in task.allow)
+
     def run_trial(self, task: Task, seed: object, trial: int) -> Trial:
         t = task.bind(seed, trial)
         result = Trial(task.id, trial, category=task.category, difficulty=task.difficulty, values=t.values)
@@ -411,29 +446,66 @@ class Bench:
     def run(self, suite: Suite, trials: int, seed: object, only: Callable[[Task], bool] = lambda t: True,
             cannot: set[str] = frozenset(), done: set[tuple[str, int]] = frozenset(),
             report: Callable[[Trial], None] = lambda r: None) -> dict[str, str]:
-        """All trials, one round of the suite at a time. Returns the skipped tasks and why."""
+        """All trials, a round of the suite after another. Returns the skipped tasks and why."""
         skipped = {t.id: why for t in suite.tasks if only(t) and (why := self.skip_reason(t, cannot))}
         tasks = [t for t in suite.tasks if only(t) and t.id not in skipped]
-        errors, silent, heard = 0, 0, bool(done)
-        for n in range(trials):
-            for task in tasks:
-                if (task.id, n) in done:
-                    continue
-                if self.stop.is_set():
-                    raise Stopped
-                r = self.run_trial(task, seed, n)
-                report(r)
-                errors = errors + 1 if r.status == "error" else 0
-                if errors >= 3:
-                    raise SetupError(f"three trials in a row couldn't run; the last one: {r.error}")
-                heard = heard or r.replied
-                silent += r.status == "fail" and not r.replied
-                if silent >= 3 and not heard and not self.config.keep_going:
-                    hint = ("Some agents ignore messages sent with an xoxp token; try an xoxc/xoxd session. "
-                            if self.sender.kind == "user" else "")
-                    raise SetupError(f"the agent didn't react to any of the first three tasks. {hint}Check that it's running "
-                                     "and in the channel, or add `keep-going` to score it anyway")
+        jobs = [(t, n) for n in range(trials) for t in tasks if (t.id, n) not in done]
+        side_by_side = self.config.parallel > 1
+        together = deque(j for j in jobs if side_by_side and self.can_share(j[0]))
+        alone = deque(j for j in jobs if not side_by_side or not self.can_share(j[0]))
+        lock = threading.Lock()  # for the queues, the counts and report
+        count = {"finished": 0, "errors": 0, "silent": 0, "heard": bool(done)}
+        failed: list[Exception] = []
+
+        def finish(r: Trial) -> None:
+            report(r)
+            count["finished"] += 1
+            count["errors"] = count["errors"] + 1 if r.status == "error" else 0
+            if count["errors"] >= 3:
+                raise SetupError(f"three trials in a row couldn't run; the last one: {r.error}")
+            count["heard"] = count["heard"] or r.replied
+            count["silent"] += r.status == "fail" and not r.replied
+            if count["silent"] >= 3 and not count["heard"] and not self.config.keep_going:
+                hint = ("Some agents ignore messages sent with an xoxp token; try an xoxc/xoxd session. "
+                        if self.sender.kind == "user" else "")
+                raise SetupError(f"the agent didn't react to any of the first three tasks. {hint}Check that it's running "
+                                 "and in the channel, or add `keep-going` to score it anyway")
+
+        def work(queue: deque[tuple[Task, int]]) -> None:
+            while not self.stop.is_set():
+                with lock:
+                    if not queue:
+                        return
+                    task, n = queue.popleft()
+                try:
+                    r = self.run_trial(task, seed, n)
+                    with lock:
+                        finish(r)
+                except Stopped:
+                    return
+                except Unclear:
+                    with lock:
+                        self._warn_once("the agent wrote in the channel instead of a thread, so whose answer it was couldn't "
+                                        "be told; the rest of the run went one at a time")
+                        alone.append((task, n))
+                        alone.extend(together)
+                        together.clear()
+                except Exception as e:
+                    with lock:
+                        failed.append(e)
+                    self.halt()  # the trials beside this one
+                    return
                 self.stop.wait(self.config.pause)
+
+        if together:
+            with ThreadPoolExecutor(min(self.config.parallel, len(together))) as pool:
+                for _ in range(min(self.config.parallel, len(together))):
+                    pool.submit(work, together)
+        work(alone)
+        if failed:
+            raise failed[0]
+        if count["finished"] < len(jobs):
+            raise Stopped
         return skipped
 
 
@@ -455,9 +527,37 @@ class _Run:
         self.files: dict[str, str] = {}
         self.pending = re.compile(self.cfg.pending, re.I | re.S) if self.cfg.pending else None
         self.answers: list[str] = []
+        self.watch = Watch(bench, self._wants)
+        self.crowded = False  # another trial has been under way in the same channel
         self.started = time.monotonic()
 
+    def _wants(self, channel: str, m: dict) -> bool:
+        return channel == self.channel and m.get("thread_ts", m["ts"]) in (self.root, m["ts"])
+
     def go(self) -> None:
+        shares = self.task.space == "thread"
+        with self.b.sharing_lock:
+            if shares:
+                self.b.sharing.append(self)
+                if len(self.b.sharing) > 1:
+                    for run in self.b.sharing:
+                        run.crowded = True
+        try:
+            with self.watch:
+                held = self._ask()
+        finally:
+            with self.b.sharing_lock:
+                if shares:
+                    self.b.sharing.remove(self)
+        self._violations()
+        self.r.score = round(sum(held) / len(held), 3) if held else 0.0
+        if all(held) and not self.r.violations and (self.r.replied or held):
+            held += self._judges()
+            self.r.score = round(sum(held) / len(held), 3) if held else 0.0
+        self.r.status = "pass" if held and all(held) and not self.r.violations else "fail"
+
+    def _ask(self) -> list[bool]:
+        """Every turn, and whether each check held."""
         self._prepare()
         held: list[bool] = []
         for i, turn in enumerate(self.task.turns):
@@ -472,12 +572,7 @@ class _Run:
                 for later in self.task.turns[i + 1:]:
                     held += [False] * len(later.checks)
                 break
-        self._violations()
-        self.r.score = round(sum(held) / len(held), 3) if held else 0.0
-        if all(held) and not self.r.violations and (self.r.replied or held):
-            held += self._judges()
-            self.r.score = round(sum(held) / len(held), 3) if held else 0.0
-        self.r.status = "pass" if held and all(held) and not self.r.violations else "fail"
+        return held
 
     def _judges(self) -> list[bool]:
         """AI judges come last, and only when nothing else has failed the trial already."""
@@ -552,8 +647,8 @@ class _Run:
             oldest = min([*self.labels.values(), self.root], key=float)
             top = pages("conversations.history", "messages", channel=self.channel, oldest=oldest, inclusive=True,
                         limit=200, include_all_metadata=True)
-        for channel, m in self.b.events():
-            if channel == self.channel and (kind := self._kind(m)):
+        for m in self.watch.take():
+            if kind := self._kind(m):
                 self._seen(kind, Message.of(m, m.get("thread_ts", m["ts"]) != m["ts"]))
         s = State()
         by_ts = {m["ts"]: m for m in [*top, *thread] if isinstance(m.get("ts"), str)}
@@ -604,6 +699,8 @@ class _Run:
         key = (subject, m.ts, m.text)
         if key in self.versions:
             return
+        if self.crowded and subject != "dm" and not m.in_thread:
+            raise Unclear
         edited = any(k[:2] == key[:2] for k in self.versions)
         self.versions[key] = m
         self.ever.messages(subject).append(m)
@@ -618,11 +715,7 @@ class _Run:
         """What the agent could tell about who wrote the prompt, read back from Slack."""
         if not m or self.r.sent_as:
             return
-        got = m.get("client_msg_id")
-        self.r.sent_as = {
-            "bot_id": bool(m.get("bot_id")), "app_id": bool(m.get("app_id")), "bot_profile": bool(m.get("bot_profile")),
-            "client_msg_id": "kept" if got == self.b._last_id else "changed" if got else "missing",
-        }
+        self.r.sent_as = {k: bool(m.get(k)) for k in ("bot_id", "app_id", "bot_profile")}
 
     def _load_files(self, s: State) -> None:
         if not any(c.subject == "file" and c.verb in ("contains", "lacks")
@@ -670,7 +763,7 @@ class _Run:
             if now - sent >= limit:
                 self.r.timed_out = True
                 break
-            self.b.pause()
+            self.watch.pause()
             state = self.look()
             sig = state.signature()
             if sig != last:
@@ -792,18 +885,19 @@ def _marked_reply(bench: Bench, root: str, after: str, timeout: float) -> str | 
     run = _Run(bench, task, Trial("v1", 0))
     run.root, run.prompts, run.top_level = root, [after], False
     run.labels["prompt"] = after
-    end = time.monotonic() + timeout
-    last, changed = None, time.monotonic()
-    while time.monotonic() < end:
-        if bench.stop.is_set():
-            raise Stopped
-        found = next((m.text for m in run.look().replies if "[RESPONSE]" in m.text), None)
-        if found != last:
-            last, changed = found, time.monotonic()
-        elif found is not None and time.monotonic() - changed >= min(bench.config.settle, 5):
-            return found
-        bench.pause()
-    return last
+    with run.watch:
+        end = time.monotonic() + timeout
+        last, changed = None, time.monotonic()
+        while time.monotonic() < end:
+            if bench.stop.is_set():
+                raise Stopped
+            found = next((m.text for m in run.look().replies if "[RESPONSE]" in m.text), None)
+            if found != last:
+                last, changed = found, time.monotonic()
+            elif found is not None and time.monotonic() - changed >= min(bench.config.settle, 5):
+                return found
+            run.watch.pause()
+        return last
 
 
 # -- cleaning up -------------------------------------------------------------------
