@@ -1,4 +1,1 @@
-slack-bolt
-python-dotenv
-requests
-e2b-code-interpreter
+.[e2b]

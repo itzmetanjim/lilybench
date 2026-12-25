@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lilybench"
+description = "Benchmark agents that live in Slack"
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = ["requests>=2.31", "python-dotenv>=1.0", "slack-bolt>=1.18"]
+
+[project.optional-dependencies]
+e2b = ["e2b-code-interpreter>=1.0"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+lilybench = "lilybench.cli:main"
+
+[tool.hatch.version]
+path = "src/lilybench/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lilybench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 125
+
+[tool.ruff.lint]
+ignore = ["E501"]  # a few long test cases and messages read better on one line
+select = ["E", "F", "I", "UP", "B"]
